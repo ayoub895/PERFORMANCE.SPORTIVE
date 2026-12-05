@@ -171,39 +171,12 @@ const inviteParam = new URLSearchParams(window.location.search).get('invite')
 let snapshot = null
 
 if (inviteParam) {
-  try {
-    await acceptExistingSessionInvitation(inviteParam)
-
-    if (cancelled) return
-
-    const cleanUrl = new URL(window.location.href)
-    cleanUrl.searchParams.delete('invite')
-    window.history.replaceState(
-      {},
-      document.title,
-      `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`
-    )
-
-    snapshot = await loadSnapshot({
-      institutionId: institutionOverrideRef.current
-    })
-  } catch (error) {
-    console.error('Invitation link redemption failed:', error)
-
-    if (cancelled) return
-
-    setDb(null)
-    setUser(null)
-    setInstitutionLoadError('invitation_link_failed')
-    setBackend({
-      ...verifyConfig(),
-      connected: false,
-      mode: 'invitation_error',
-      labelKey: 'settings.backendError',
-      error: 'invitation_link_failed'
-    })
-    return
-  }
+  // Do not redeem silently at boot. The recipient first sets their own
+  // password on the invitation form (email-verified session branch in
+  // authService) and only then is accept_invitation called. Keep the UI
+  // signed-out here so LoginPage, with the token prefilled from the URL,
+  // stays visible; the token stays in the URL until the form succeeds.
+  snapshot = null
 } else {
   snapshot = await loadSnapshot({
     institutionId: institutionOverrideRef.current
@@ -212,10 +185,12 @@ if (inviteParam) {
 
 if (cancelled) return
 
-setDb(snapshot.db)
-setUser(snapshot.user)
-setBackend(snapshot.status)
-setInstitutionLoadError(null)
+if (snapshot) {
+  setDb(snapshot.db)
+  setUser(snapshot.user)
+  setBackend(snapshot.status)
+  setInstitutionLoadError(null)
+}
 
         } else {
           // Local demo mode: seed the browser database on first launch and
@@ -255,7 +230,8 @@ setInstitutionLoadError(null)
     if (isSupabaseMode()) {
       try {
         unsubscribe = onAuthStateChange(() => {
-          if (!cancelled && refreshRef.current) refreshRef.current().catch(error => console.error('Auth refresh failed:', error))
+          const pendingInvite = new URLSearchParams(window.location.search).get('invite')
+          if (!cancelled && !pendingInvite && refreshRef.current) refreshRef.current().catch(error => console.error('Auth refresh failed:', error))
         })
       } catch (error) {
         console.error('Auth listener unavailable:', error)
@@ -345,8 +321,15 @@ setInstitutionLoadError(null)
       try {
         const result = email
           ? await signUpAndAcceptInvitation(email, password, token)
-          : await acceptExistingSessionInvitation(token)
+          : await acceptExistingSessionInvitation(token, password)
         if (result?.needsEmailConfirmation) return { ok: false, error: 'email_confirmation_required' }
+        try {
+          const cleanUrl = new URL(window.location.href)
+          if (cleanUrl.searchParams.has('invite')) {
+            cleanUrl.searchParams.delete('invite')
+            window.history.replaceState({}, document.title, `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`)
+          }
+        } catch { /* optional */ }
         const snapshot = await loadSnapshot({ institutionId: institutionOverrideRef.current })
         setDb(snapshot.db)
         setUser(snapshot.user)

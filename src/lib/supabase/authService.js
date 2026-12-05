@@ -89,26 +89,25 @@ export async function signUpAndAcceptInvitation(email, password, token) {
 
       if (!alreadyExists) throw signUp.error
 
-      const login = await client.auth.signInWithPassword({
-        email: normalizedEmail,
-        password
-      })
-
-      if (login.error) {
-        if (login.error.code === 'email_not_confirmed') {
-          return {
-            needsEmailConfirmation: true,
-            user: null,
-            session: null,
-            institutionId: null,
-            context: null
-          }
+      // Existing Auth account. Never sign in with an unknown old password and
+      // never claim the form password was set: without an email-verified
+      // session there is no safe way to set a first password here. The
+      // recipient opens the invitation/magic link from their inbox to
+      // establish that session, then resubmits the form; the session branch
+      // below sets their chosen password via updateUser before acceptance.
+      const { data: retrySession } = await client.auth.getSession()
+      if (retrySession?.session?.user) {
+        user = retrySession.session.user
+        session = retrySession.session
+      } else {
+        return {
+          needsEmailConfirmation: true,
+          user: null,
+          session: null,
+          institutionId: null,
+          context: null
         }
-        throw login.error
       }
-
-      user = login.data.user
-      session = login.data.session
     } else {
       user = signUp.data.user
       session = signUp.data.session
@@ -129,6 +128,16 @@ export async function signUpAndAcceptInvitation(email, password, token) {
     throw new Error('Authenticated account does not match the invitation email')
   }
 
+  // Email-verified session (invitation, magic or confirmation link): the
+  // recipient sets their own password now, before redemption. This mirrors
+  // the reference invite/recovery screen, which calls updateUser only after
+  // the email link has established the session. Skipped when the form
+  // password is empty (password already chosen at sign-up time).
+  if (password) {
+    const { error } = await client.auth.updateUser({ password })
+    if (error) throw error
+  }
+
   const institutionId = unwrap(
     await client.schema('app').rpc('accept_invitation', {
       p_token: token
@@ -144,8 +153,14 @@ export async function signUpAndAcceptInvitation(email, password, token) {
 }
 
 
-export async function acceptExistingSessionInvitation(token) {
+export async function acceptExistingSessionInvitation(token, password) {
   const client = requireClient(getSupabase())
+  // After the confirmation/invitation link restores the session, the
+  // recipient sets their own password before the token is redeemed.
+  if (password) {
+    const { error } = await client.auth.updateUser({ password })
+    if (error) throw error
+  }
   const institutionId = unwrap(await client.schema('app').rpc('accept_invitation', { p_token: token }))
   return { institutionId, context: await getContext() }
 }

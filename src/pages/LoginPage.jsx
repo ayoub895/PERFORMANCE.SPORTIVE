@@ -140,18 +140,17 @@ export default function LoginPage() {
               <Input value={token} onChange={e => setToken(e.target.value)} dir="ltr" required />
             </Field>
             {isRemote ? (
-              <Field label={t('auth.invitationEmail')} required>
+              <Field label={t('auth.invitationEmail')}>
                 <Input
                   type="email"
                   value={inviteEmail}
                   onChange={e => setInviteEmail(e.target.value)}
                   autoComplete="email"
-                  required
                 />
               </Field>
             ) : null}
             <Field label={t(isRemote ? 'auth.invitationPassword' : 'common.password')}>
-              <Input type="password" value={invitePassword} onChange={e => setInvitePassword(e.target.value)} autoComplete="new-password" />
+              <Input type="password" value={invitePassword} onChange={e => setInvitePassword(e.target.value)} autoComplete="new-password" required={isRemote} />
             </Field>
             <Button type="submit" variant="secondary" disabled={busy}>{t('auth.acceptInvitation')}</Button>
           </form>
