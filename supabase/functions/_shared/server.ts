@@ -189,7 +189,7 @@ export function rpcError(caught: unknown): HttpError {
 
 /** Invitation redirect carries the raw application token once, in the URL. */
 export function invitationRedirect(token: string): string {
-  const url = new URL('/login', appUrl())
+  const url = new URL('/', appUrl())
   url.searchParams.set('invite', token)
   return url.toString()
 }
