@@ -1,37 +1,16 @@
-# حزمة مصدر PERFORMANCE SPORTIVE المحدّثة — 25 نوفمبر 2026
+# حزمة مصدر PERFORMANCE SPORTIVE — 6 ديسمبر 2026
 
-هذه الحزمة مبنية على آخر نسخة مصدر متاحة في ملف ZIP السابق، مع مزامنة التغييرات التالية:
+هذه الحزمة تحتوي على المصدر، ملفات Supabase، الاختبارات، ملفات النشر ونسخة `dist` المرفقة في ZIP الأصلي.
 
-1. تحديث Supabase بإضافة migration `0016_platform_owner_account_lifecycle`.
-2. نشر `invitation-email` v5 وإضافة `account-management` v1.
-3. تحديث الواجهة لإتاحة اختيار المؤسسة والدخول إليها من لوحة صاحب المنصة.
-4. إضافة تعليق الحساب وإعادة تفعيله والحذف النهائي الآمن على شكل tombstone يحافظ على المعرفات والسجلات التاريخية.
-5. تحديث وثائق Supabase واختبارات التحقق الثابتة.
+- المشروع المقصود: PERFORMANCE SPORTIVE فقط.
+- Supabase المستهدف: `sfgoqejvbyrbboxluult`.
+- الأدوار النشطة: Platform Owner وDirector وAdmin وCoach.
+- قبول الدعوة يفعّل العضوية مباشرة بعد جلسة Auth ومطابقة البريد، دون موافقة Platform Owner ودون شرط تأكيد البريد في RPC.
+- البرامج المرتبطة بسنة تحمل `training_year_id`؛ البرامج المؤسسية العامة تبقى منفصلة عن السنة.
+- لا توجد بيانات BARÈME أصلية رقمية داخل ZIP المصدر؛ لا تختلق أو تستبدل القيم الفارغة.
 
-## مهم قبل النشر
+## تحقق قبل النشر
 
-- هذه حزمة مصدر مستقلة للتدقيق. تم تثبيت الاعتماديات وبناء `dist/` محلياً بنجاح، لكن `dist/` ليس نشراً إنتاجياً معتمداً.
-- لا تعِد تشغيل `supabase/MASTER_SETUP.sql` على قاعدة Supabase الحالية.
-- Migration `0016` مسجلة كمطبّقة على المشروع الحالي؛ لا تطبقها مرة ثانية يدوياً. هذا التدقيق لم يتصل بـ Supabase ولم يعد التحقق.
-- Edge Functions المسجلة: `invitation-email` v5، `account-management` v1، `invitation-expiry` v2، `membership-decision` v2.
-- لم يتم نشر Cloudflare أو دفع تغييرات إلى GitHub ضمن هذه العملية.
+شغّل `npm ci` ثم `npm test`, `npm run verify:static`, `npm run test:supabase`, `npm run build`, `npm run verify:release`.
 
-## التحقق المحلي بعد تنزيل الحزمة
-
-```bash
-npm ci
-npm test
-npm run verify:static
-npm run test:supabase
-npm run build
-```
-
-نتائج التدقيق المحلي (25 نوفمبر 2026):
-
-- `npm ci`: PASS — 57 حزمة، 0 ثغرات.
-- `npm test`: PASS — 151/151.
-- `npm run verify:static`: PASS — 45/45.
-- `npm run test:supabase`: PASS — 244/244.
-- `npm run build`: PASS — 2,391 وحدة، 23 ملفاً في `dist/`.
-
-بعد ذلك، اختبر تسجيل الدخول واختيار المؤسسة والدعوات وتعليق/إعادة تفعيل الحساب على حسابات اختبارية قبل أي نشر إنتاجي.
+**ملاحظة:** `dist/` المرفق لم يُعد بناؤه بعد تعديلات 6 ديسمبر بسبب تعذر تثبيت الاعتماديات في بيئة إعداد الحزمة. أعد بناءه محلياً قبل النشر. Migrations 0038 و0039 محلية ولم تُطبّق على Supabase الحي ضمن هذه العملية.

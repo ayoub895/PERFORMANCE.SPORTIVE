@@ -1,0 +1,48 @@
+status,file_path,category,change_summary,evidence
+added,supabase/migrations/20261205120000_0036_repair_app_schema_usage.sql,supabase migration,Idempotent GRANT USAGE ON SCHEMA app TO authenticator mirror of hosted repair,Byte diff Dec4-NEW ZIP vs Dec5 ZIP; file absent before present after; 1523 bytes 31 lines
+added,supabase/migrations/20261205130000_0037_comprehensive_year_cleanup.sql,supabase migration,Archive columns plus year_cleanup_counts plus archive_training_year plus permanently_delete_year 3 args plus can_manage_year plus retention bypass,Byte diff Dec4-NEW ZIP vs Dec5 ZIP; 21468 bytes 510 lines
+added,reports/PERFORMANCE_SPORTIVE_FULL_SUPABASE_SYNC_2026-12_05.md,documentation,Full sync delivery report Dec 5,Present only in Dec5 ZIP
+added,reports/PERFORMANCE_SPORTIVE_FULL_SUPABASE_SYNC_2026-12_05_CHECKLIST.md,documentation,Sync checklist Dec 5,Present only in Dec5 ZIP
+added,githuab new/ (320 files),packaging defect,Entire Dec4 NEW-SUPABASE delivery duplicated byte-identical inside final ZIP,Script check GITHUAB_EQ_A=320 NE=0 NOTIN=0 vs Dec4 NEW ZIP; A_FILES=320 B_FILES=644
+added,dist/assets/*.js (42 files new hashes),build output,Full vite rebuild assets with new content hashes,Added entries in ZIP diff; dist/index.html script hash changed
+removed,dist/assets/*.js (42 files old hashes),build output,Previous hashed assets replaced by rebuild,Removed entries in ZIP diff Dec4-NEW vs Dec5
+modified,src/pages/YearsPage.jsx,ui functional,Archive and permanent delete dialogs plus COUNT_KEYS plus PERMANENT_DELETE confirmation plus role gating canManageYears,Lines 366 to 505; multiset +222 -83; current file equals Dec5 ZIP bytes
+modified,src/lib/db.js,domain logic,archiveTrainingYear now cleans student-linked rows via collectYearCleanup; permanent delete leaves no archive copy,Lines 3269 to 3410; +188 -47; current equals Dec5 ZIP
+modified,src/context/AppContext.jsx,ui wiring,New manageYear callback routing Supabase RPCs or domain functions; bypass generic persistMutations,Lines 643 to 701; +60 -2; manageYear at line 563
+modified,src/lib/supabase/repositories.js,supabase rpc,Added yearCleanupCounts and archiveTrainingYear; permanentlyDeleteYear gained reason arg,Lines 226 to 236; schema rpc year_cleanup_counts archive_training_year
+modified,src/lib/supabase/dbAdapter.js,supabase adapter,Archive columns archived_at archived_by archive_reason archive_counts mapping,LINES 777 to 790; +14 -1
+modified,src/lib/i18n.js,ui text,Years texts rewritten for destructive archive semantics plus refreshFailed text,Lines 1165 to 1182; +29 -12
+modified,scripts/verify-static.mjs,build checks,Pages must call audited domain actions incl manageYear; raw persistMutations and deleteRows forbidden,Lines 510 to 514
+modified,supabase/MASTER_SETUP.sql,supabase bootstrap,Regenerated clean-install bundle incl migrations 0036 and 0037,Lines 5933 to 6480; +547 -0
+modified,supabase/CURRENT_STATUS.md,documentation,Dec 5 status incl hosted authenticator grant verified read-only; 0035 and 0037 local only,Lines 29 to 35
+modified,supabase/README.md,documentation,Package status updated to migrations 0001-0037 with local-only note,Lines 106 to 112
+modified,supabase/docs/MIGRATION_ORDER.md,documentation,Reconciled ledger plus 0036 and 0037 rows and status split,Lines 66 to 70
+modified,supabase/docs/EDGE_FUNCTIONS.md,documentation,Exposed schemas documented as verified on hosted project Dec 5,Lines 80 to 82
+modified,supabase/docs/FRONTEND_INTEGRATION.md,documentation,Hosted exposed-schema verification and 0036 mirror documented,Lines 50 to 55
+modified,supabase/tests/run-static-checks.mjs,tests,Schema-scoped RPC call sites 28; new checks for 0036 grant and 0037 RPCs,Lines 596 to 616
+modified,tests/deletion-and-cleanup.test.js,tests,Non-destructive deletion request before archive; comprehensive student-row removal; no archive copy on permanent delete; PO/director only,Lines 320 to 340; suite PASS in npm test rerun
+modified,tests/supabase-rpc-schema.test.js,tests,RPC expectations for year_cleanup_counts archive_training_year and 3-arg permanently_delete_year,Lines 309 to 314
+modified,tests/core-remediation.test.js,tests,not_archived before archive; closed year archive succeeds,Lines 331 to 334
+modified,tests/ui-regressions.test.js,tests,YearsPage gating and AppContext manageYear assertions,Lines 66 to 68
+modified,dist/index.html,build output,Entry script hash updated to index-RRwCrLvS.js,1 line changed; rebuild artifact
+unchanged,src/App.jsx,ui layout,Navigation and sidebar byte-identical between Dec4 NEW and Dec5 ZIPs,Watchlist IDENTICAL=true 12881 bytes both
+unchanged,src/styles.css,ui design,Colors spacing responsive rules byte-identical,IDENTICAL=true 33617 bytes both
+unchanged,src/components/ui.jsx,ui components,Shared components byte-identical,IDENTICAL=true 5401 bytes both
+unchanged,src/components/charts.jsx,ui components,Charts byte-identical,IDENTICAL=true 15695 bytes both
+unchanged,src/components/ExportMenu.jsx,ui components,Export menu byte-identical,IDENTICAL=true 3692 bytes both
+unchanged,src/main.jsx,ui entry,Entry point byte-identical,IDENTICAL=true 1596 bytes both
+unchanged,src/pages/LoginPage.jsx,auth ui,Login and invitation acceptance screen byte-identical,IDENTICAL=true 6701 bytes both; submitInvitation lines 64-82
+unchanged,src/pages/PlatformInvitationsPage.jsx,invitations ui,Invitation management page byte-identical,IDENTICAL=true 6499 bytes both
+unchanged,src/lib/permissions.js,permissions,Permission catalog byte-identical in Dec5 phase,IDENTICAL=true 8712 bytes both
+unchanged,src/lib/supabase/authService.js,auth,signUp acceptance path plus already-exists signIn branch plus accept_invitation RPC unchanged,IDENTICAL=true 4992 bytes both; signUpAndAcceptInvitation lines 54-144; updateUser only in changePassword 159-164
+unchanged,src/lib/supabase/invitationService.js,invitations client,Edge function client unchanged,IDENTICAL=true 2625 bytes both
+unchanged,src/lib/supabase/accountService.js,auth,Account service unchanged,IDENTICAL=true 1060 bytes both
+unchanged,supabase/functions/invitation-email/index.ts,edge function,inviteUserByEmail with magiclink fallback for registered users; cancel on delivery failure unchanged,IDENTICAL=true 6083 bytes both; deliver lines 30-68
+unchanged,supabase/functions/account-management/index.ts,edge function,Account management unchanged,IDENTICAL=true 3209 bytes both
+unchanged,supabase/functions/membership-decision/index.ts,edge function,Membership decision unchanged,IDENTICAL=true 2301 bytes both
+unchanged,supabase/functions/invitation-expiry/index.ts,edge function,Expiry sweep unchanged,IDENTICAL=true 1120 bytes both
+unchanged,vite.config.js,build config,Vite config byte-identical,IDENTICAL=true 128 bytes both
+unchanged,wrangler.jsonc,deploy config,Wrangler config byte-identical,IDENTICAL=true 749 bytes both
+unchanged,index.html,ui shell,HTML shell byte-identical,IDENTICAL=true 1105 bytes both
+note,src (resetPasswordForEmail),invitation acceptance,resetPasswordForEmail has zero matches in src and is not used in acceptance flow,Grep src resetPasswordForEmail no matches; only updateUser in changePassword
+note,.git (absent),provenance,No git history available; evidence from ZIP byte diffs and verification JSONs,Test-Path .git False; git command not installed
