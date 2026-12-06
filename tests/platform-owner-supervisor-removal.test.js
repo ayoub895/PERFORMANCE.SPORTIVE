@@ -65,27 +65,22 @@ test('platform owner can manage institutions and invitations end-to-end (local d
   assert.equal(resent.ok, true)
   assert.ok(resent.token)
 
-  // Accept invitation -> pending membership
+  // Accept invitation -> immediate active membership
   const accepted = await acceptInvitation(db, resent.token, { password: 'Demo1234!' })
   assert.equal(accepted.ok, true)
-  assert.equal(accepted.user.membershipStatus, 'pending')
+  assert.equal(accepted.user.membershipStatus, 'active')
   assert.equal(accepted.user.role, 'coach')
 
-  // Pending visible to PO
+  // A newly accepted invitation does not enter an approval queue.
   const pending = pendingMembersForActor(db, po)
-  assert.ok(pending.some(u => u.email === 'coach.new@demo.tn'))
-
-  // Approve
-  const approved = approveMembership(db, po, accepted.user.membershipId || accepted.user.id)
-  assert.equal(approved.ok, true)
-  assert.equal(approved.user.membershipStatus, 'active')
+  assert.equal(pending.some(u => u.email === 'coach.new@demo.tn'), false)
+  assert.equal(approveMembership(db, po, accepted.user.membershipId || accepted.user.id).error, 'invalid_state')
 
   // Reject flow
   const inv2 = await createInvitation(db, po, { email: 'coach.reject@demo.tn', name: 'Coach Reject', role: 'coach', institutionId: instId })
   const acc2 = await acceptInvitation(db, inv2.token, { password: 'Demo1234!' })
-  const rejected = rejectMembership(db, po, acc2.user.membershipId || acc2.user.id, 'test reason')
-  assert.equal(rejected.ok, true)
-  assert.equal(rejected.user.membershipStatus, 'rejected')
+  assert.equal(acc2.user.membershipStatus, 'active')
+  assert.equal(rejectMembership(db, po, acc2.user.membershipId || acc2.user.id, 'test reason').error, 'invalid_state')
 })
 
 test('platform owner can cancel invitation', async () => {

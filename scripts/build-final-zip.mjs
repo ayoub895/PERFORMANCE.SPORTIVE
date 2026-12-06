@@ -73,6 +73,8 @@ const REQUIRED = [
   'supabase/migrations/0014_platform_owner_identity.sql',
   'supabase/migrations/0015_platform_owner_runtime_compatibility.sql',
   'supabase/migrations/0016_platform_owner_account_lifecycle.sql',
+  'supabase/migrations/20261206000000_0038_invitation_acceptance_immediate_activation.sql',
+  'supabase/migrations/20261206010000_0039_year_scoped_program_cleanup.sql',
   'supabase/MASTER_SETUP.sql',
   'supabase/config.toml',
   'supabase/functions/_shared/server.ts',
@@ -89,7 +91,9 @@ const REQUIRED = [
   'dist/robots.txt',
   'tests/db.test.js',
   'tests/roles-and-invitations.test.js',
-  'reports/FINAL_DELIVERY_REPORT_VERIFIED_2026-12-04.md'
+  'supabase/docs/AUTH_INVITATION_WORKFLOW.md',
+  'BUILD_REQUIRED_BEFORE_DEPLOYMENT.md',
+  'reports/FINAL_DELIVERY_REPORT_2026-12-06.md'
 ]
 
 const SECRET_PATTERNS = [

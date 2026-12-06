@@ -26,6 +26,7 @@ add('Cloudflare deploy target is the confirmed production Worker', config.name =
 add('Cloudflare serves dist as an SPA static-assets Worker', config.assets?.directory === './dist' && config.assets?.not_found_handling === 'single-page-application' && !Object.hasOwn(config, 'main'))
 add('production Worker URL matches its configured name', configText.includes('https://performance-sportive.ayoubmalleh772.workers.dev'))
 add('production bundle contains configured Supabase project', bundle.includes('sfgoqejvbyrbboxluult'))
+add('production bundle uses the repaired immediate-activation invitation flow', bundle.includes('needsInvitationSession') && !bundle.includes('needsEmailConfirmation') && !bundle.includes('auth.signUp'))
 add('production bundle no longer queries retired Supervisor/explicit-access tables', !bundle.includes('supervisor_institution_access') && !bundle.includes('platform_owner_institution_access') && !bundle.includes('Optional institution access tables are unavailable'))
 add('production Platform Owner mutation scope uses database-known institution IDs',
   bundle.includes('Array.isArray(e.knownInstitutionIds)?e.knownInstitutionIds') &&

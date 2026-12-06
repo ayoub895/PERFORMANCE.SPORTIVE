@@ -36,7 +36,7 @@ test('Platform Owner receives platform-wide mutation scope from database-known i
   for (const id of allIds) assert.equal(mutationInstitutionId(u, id, id), id)
 })
 
-test('Platform Owner sees all invitations across statuses and can approve/reject pending memberships', async () => {
+test('Platform Owner sees all invitations and accepted invitations activate immediately', async () => {
   const db = await buildSeed()
   const u = owner(db)
   const director = db.users.find(x => x.role === 'director' && x.institutionId === 'inst-main')
@@ -48,7 +48,7 @@ test('Platform Owner sees all invitations across statuses and can approve/reject
   assert.equal(inv2.ok, true)
   const accepted = await acceptInvitation(db, inv1.token, { password: 'password123' })
   assert.equal(accepted.ok, true)
-  assert.equal(accepted.user.membershipStatus, 'pending')
+  assert.equal(accepted.user.membershipStatus, 'active')
 
   const allInv = invitationsForActor(db, u)
   assert.ok(allInv.some(i => i.id === inv1.invitation.id))
@@ -57,16 +57,13 @@ test('Platform Owner sees all invitations across statuses and can approve/reject
   assert.ok(statuses.has('accepted') || statuses.has('sent'))
 
   const pending = pendingMembersForActor(db, u)
-  assert.ok(pending.some(m => m.id === accepted.user.id))
-  const approved = approveMembership(db, u, accepted.user.id)
-  assert.equal(approved.ok, true)
-  assert.equal(approved.user.membershipStatus, 'active')
+  assert.equal(pending.some(m => m.id === accepted.user.id), false)
+  assert.equal(approveMembership(db, u, accepted.user.id).error, 'invalid_state')
 
   const inv3 = await createInvitation(db, director, { email: 'p3@demo.tn', name: 'Pending 3', role: 'coach' })
   const accepted3 = await acceptInvitation(db, inv3.token, { password: 'password123' })
-  const rejected = rejectMembership(db, u, accepted3.user.id, 'not eligible')
-  assert.equal(rejected.ok, true)
-  assert.equal(rejected.user.membershipStatus, 'rejected')
+  assert.equal(accepted3.user.membershipStatus, 'active')
+  assert.equal(rejectMembership(db, u, accepted3.user.id, 'not eligible').error, 'invalid_state')
 })
 
 test('attendance save rejects invalid late minutes and stores year explicitly', async () => {

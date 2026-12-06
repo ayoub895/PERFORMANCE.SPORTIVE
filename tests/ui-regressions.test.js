@@ -28,11 +28,10 @@ test('Platform Owner invitation institution options use the authorised visible i
   assert.match(settings, /institutionId: result\.institution\.id/)
 })
 
-test('remote Platform Owner settings do not expose retired explicit-access RPC controls, while membership review remains enabled', () => {
+test('remote Platform Owner settings do not expose retired explicit-access controls or invitation approval UI', () => {
   assert.match(settings, /const canManageAccess = user\.role === 'platform_owner' && canDo\('platform\.users\.write'\) && !supabaseClient/)
-  assert.match(settings, /const canReviewMembers = user\.role === 'platform_owner' && canDo\('platform\.users\.write'\)/)
+  assert.doesNotMatch(settings, /canReviewMembers|pendingMembersForActor|invitations\.approve/)
   assert.match(settings, /\{canManageAccess \? \(/)
-  assert.match(settings, /\{canReviewMembers \? \(/)
 })
 
 test('mobile navigation exposes its drawer relationship and expanded state accessibly', () => {

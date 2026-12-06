@@ -292,48 +292,40 @@ test('cancelling an invitation removes its token and blocks further use', async 
   assert.ok(db.audit.some(entry => entry.action === 'invitation_cancel'))
 })
 
-test('acceptance is single-use, creates a pending member and requires Platform Owner approval', async () => {
+test('acceptance is single-use and immediately activates the invited member', async () => {
   const db = await buildSeed()
   const director = user(db, 'u-director')
-  const admin = user(db, 'u-admin')
-  const supervisor = user(db, 'daf76198-448d-43c9-924a-6445178d429a')
   const created = await createInvitation(db, director, {
-    email: 'pending@demo.tn', name: 'Pending Coach', role: 'coach'
+    email: 'accepted@demo.tn', name: 'Accepted Coach', role: 'coach'
   })
 
   const accepted = await acceptInvitation(db, created.token, { password: DEMO_PASSWORD })
   assert.equal(accepted.ok, true)
-  assert.equal(accepted.user.membershipStatus, 'pending')
+  assert.equal(accepted.user.membershipStatus, 'active')
   assert.equal(accepted.user.role, 'coach')
   assert.equal(accepted.user.institutionId, 'inst-main')
   assert.equal(accepted.user.invitationId, created.invitation.id)
-  assert.ok(accepted.user.emailVerifiedAt)
+  assert.equal(accepted.user.emailVerifiedAt, undefined, 'acceptance does not require or fabricate email confirmation')
   assert.equal(db.invitations[0].status, 'accepted')
   assert.equal((await acceptInvitation(db, created.token, { password: DEMO_PASSWORD })).error, 'invalid_state')
-  assert.ok(db.audit.some(entry => entry.action === 'membership_pending'))
-
-  assert.equal(approveMembership(db, director, accepted.user.id).error, 'forbidden')
-  assert.equal(approveMembership(db, admin, accepted.user.id).error, 'forbidden')
-  const approved = approveMembership(db, supervisor, accepted.user.id)
-  assert.equal(approved.ok, true)
-  assert.equal(approved.user.membershipStatus, 'active')
-  assert.equal(approved.user.approvedBy, supervisor.id)
-  assert.equal(can(approved.user, 'hooper.write'), true)
-  assert.equal(canAccessInstitution(approved.user, 'inst-main'), true)
-  assert.ok(db.audit.some(entry => entry.action === 'membership_approve'))
-  assert.equal(approveMembership(db, supervisor, accepted.user.id).error, 'invalid_state')
+  assert.ok(db.audit.some(entry => entry.action === 'membership_activated'))
+  assert.equal(isMembershipActive(accepted.user), true)
+  assert.equal(can(accepted.user, 'hooper.write'), true)
+  assert.equal(canAccessInstitution(accepted.user, 'inst-main'), true)
 })
 
-test('pending and rejected members have no permissions or institution scope', async () => {
+test('legacy pending and rejected memberships remain blocked without affecting immediate invitation activation', async () => {
   const db = await buildSeed()
   const director = user(db, 'u-director')
-  const supervisor = user(db, 'daf76198-448d-43c9-924a-6445178d429a')
+  const owner = user(db, 'daf76198-448d-43c9-924a-6445178d429a')
   const created = await createInvitation(db, director, {
-    email: 'scope@demo.tn', name: 'Scope Coach', role: 'coach'
+    email: 'active@demo.tn', name: 'Active Coach', role: 'coach'
   })
   const accepted = await acceptInvitation(db, created.token, { password: DEMO_PASSWORD })
-  const pending = accepted.user
+  assert.equal(accepted.user.membershipStatus, 'active')
 
+  const pending = { ...accepted.user, id: 'legacy-pending', membershipStatus: 'pending' }
+  db.users.push(pending)
   assert.equal(isMembershipActive(pending), false)
   assert.equal(can(pending, 'reports.view'), false)
   assert.equal(can(pending, 'hooper.write'), false)
@@ -343,23 +335,18 @@ test('pending and rejected members have no permissions or institution scope', as
   assert.equal(mutationInstitutionId(pending, 'inst-main'), null)
   assert.equal(assertInstitutionAccess(pending, 'inst-main'), null)
   assert.equal(studentById(db, 'st-1', pending), null)
-  assert.equal((await createInvitation(db, pending, {
-    email: 'blocked@demo.tn', name: 'Blocked', role: 'coach'
-  })).error, 'forbidden')
-  assert.deepEqual(pendingMembersForActor(db, pending), [])
+  assert.deepEqual(pendingMembersForActor(db, owner).map(item => item.id), ['legacy-pending'])
 
-  const rejected = rejectMembership(db, supervisor, pending.id, 'not approved')
+  const rejected = rejectMembership(db, owner, pending.id, 'legacy record')
   assert.equal(rejected.ok, true)
   assert.equal(rejected.user.membershipStatus, 'rejected')
-  assert.equal(rejected.user.rejectionReason, 'not approved')
+  assert.equal(rejected.user.rejectionReason, 'legacy record')
   assert.equal(can(rejected.user, 'reports.view'), false)
   assert.equal(visibleInstitutionIds(rejected.user).length, 0)
   assert.equal(studentById(db, 'st-1', rejected.user), null)
-  assert.ok(db.audit.some(entry => entry.action === 'membership_reject' && entry.newValue.reason === 'not approved'))
-  assert.equal(rejectMembership(db, supervisor, pending.id).error, 'invalid_state')
 })
 
-test('invitations and pending members are listed only for the entitled actor', async () => {
+test('invitations are listed for entitled actors and accepted invitations do not enter approval queue', async () => {
   const db = await buildSeed()
   const director = user(db, 'u-director')
   const director2 = user(db, 'u-manager2')
@@ -380,7 +367,8 @@ test('invitations and pending members are listed only for the entitled actor', a
   assert.equal(invitationsForActor(db, supervisor).length, 2)
   assert.deepEqual(pendingMembersForActor(db, director), [])
   assert.deepEqual(pendingMembersForActor(db, admin), [])
-  assert.deepEqual(pendingMembersForActor(db, supervisor).map(item => item.id), [accepted.user.id])
+  assert.deepEqual(pendingMembersForActor(db, supervisor), [])
+  assert.equal(accepted.user.membershipStatus, 'active')
   assert.ok(invitationsForActor(db, supervisor).every(item => item.tokenHash === undefined))
   assert.equal(JSON.stringify(invitationsForActor(db, supervisor)).includes(first.token), false)
   assert.equal(JSON.stringify(invitationsForActor(db, supervisor)).includes(second.token), false)

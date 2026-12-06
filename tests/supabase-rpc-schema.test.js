@@ -37,6 +37,7 @@ const EXPECTED_RPC_COUNTS = {
   accept_invitation: 2,
   set_result_status: 1,
   year_cleanup_counts: 1,
+  year_program_storage_paths: 1,
   archive_training_year: 1,
   request_year_deletion: 1,
   permanently_delete_year: 1,
@@ -123,10 +124,10 @@ test('sign-in, membership checks and JWT verification are unchanged', () => {
 
   const authFile = read('src/lib/supabase/authService.js')
   assert.ok(authFile.includes('auth.signInWithPassword'))
-  assert.ok(authFile.includes('auth.signUp'))
+  assert.ok(!authFile.includes('auth.signUp'), 'invitation acceptance must not attempt duplicate signup')
   assert.ok(authFile.includes('auth.onAuthStateChange'))
   assert.ok(authFile.includes('MembershipNotActiveError'))
-  assert.ok(authFile.includes('needsEmailConfirmation'))
+  assert.ok(authFile.includes('needsInvitationSession'))
 
   const server = read('supabase/functions/_shared/server.ts')
   assert.ok(server.includes('export function bearer('))
@@ -135,6 +136,37 @@ test('sign-in, membership checks and JWT verification are unchanged', () => {
 
   const config = read('supabase/config.toml')
   assert.equal((config.match(/verify_jwt\s*=\s*true/g) || []).length, 4)
+})
+
+test('invitation acceptance uses the Auth-link session, sets password, and never signs up a duplicate user', () => {
+  const authFile = read('src/lib/supabase/authService.js')
+  assert.ok(authFile.includes('acceptExistingSessionInvitation(token, password)'))
+  assert.ok(authFile.includes('auth.updateUser({ password })'))
+  assert.ok(authFile.includes('needsInvitationSession'))
+  assert.ok(!authFile.includes('auth.signUp'))
+  assert.equal(authFile.split('auth.signInWithPassword').length - 1, 1,
+    'signInWithPassword must remain only in ordinary login, never in invitation acceptance')
+
+  const appContext = read('src/context/AppContext.jsx')
+  assert.ok(appContext.includes('acceptExistingSessionInvitation(token, password)'))
+  assert.ok(!appContext.includes('acceptExistingSessionInvitation(inviteParam)'),
+    'boot must not redeem the token before the recipient sets a password')
+
+  const loginFile = read('src/pages/LoginPage.jsx')
+  assert.ok(loginFile.includes('required={isRemote}'))
+  assert.ok(!loginFile.includes("t('auth.invitationEmail')} required"),
+    'the invited email and session are checked before setting the recipient-chosen password')
+
+  const server = read('supabase/functions/_shared/server.ts')
+  assert.ok(server.includes("new URL('/', appUrl())"))
+  assert.ok(!server.includes("new URL('/login'"))
+
+  const migration = read('supabase/migrations/20261206000000_0038_invitation_acceptance_immediate_activation.sql')
+  assert.ok(migration.includes("'active'"))
+  assert.ok(!migration.includes('email_confirmed_at is null'))
+  assert.ok(migration.includes("'membership_status', 'active'"))
+  assert.ok(migration.includes("set_config('app.invitation_acceptance', 'on', true)"))
+  assert.ok(migration.includes('validate_membership_transition'))
 })
 
 test('service-role remains server-only and limited to the Auth admin client', () => {
@@ -225,6 +257,7 @@ test('repository RPC methods issue schema-scoped calls with original arguments',
   const repositories = createRepositories(client)
   await repositories.setResultStatus('result-1', 'performed', '')
   await repositories.yearCleanupCounts('year-1')
+  await repositories.yearProgramStoragePaths('year-1')
   await repositories.archiveTrainingYear('year-1', 'retired at close')
   await repositories.requestYearDeletion('year-1')
   await repositories.permanentlyDeleteYear('year-1', 'PERMANENT_DELETE', 'retired at close')
@@ -240,12 +273,12 @@ test('repository RPC methods issue schema-scoped calls with original arguments',
   await repositories.listStudents('inst-1')
 
   const schemaCalls = calls.filter(call => call.kind === 'schema')
-  assert.equal(schemaCalls.length, 14)
+  assert.equal(schemaCalls.length, 15)
   assert.ok(schemaCalls.every(call => call.name === 'app'))
 
   const rpcCallsMade = calls.filter(call => call.kind === 'rpc')
   assert.deepEqual(rpcCallsMade.map(call => call.fn), [
-    'set_result_status', 'year_cleanup_counts', 'archive_training_year', 'request_year_deletion', 'permanently_delete_year', 'permanently_delete_program', 'mark_rehab_handled',
+    'set_result_status', 'year_cleanup_counts', 'year_program_storage_paths', 'archive_training_year', 'request_year_deletion', 'permanently_delete_year', 'permanently_delete_program', 'mark_rehab_handled',
     'create_invitation', 'resend_invitation', 'cancel_invitation',
     'approve_membership', 'reject_membership', 'expire_invitations', 'update_my_profile'
   ])
@@ -253,16 +286,17 @@ test('repository RPC methods issue schema-scoped calls with original arguments',
     p_result_id: 'result-1', p_status: 'performed', p_reason: ''
   })
   assert.deepEqual(rpcCallsMade[1].args, { p_year_id: 'year-1' })
-  assert.deepEqual(rpcCallsMade[2].args, { p_year_id: 'year-1', p_reason: 'retired at close' })
-  assert.deepEqual(rpcCallsMade[3].args, { p_year_id: 'year-1' })
-  assert.deepEqual(rpcCallsMade[4].args, { p_year_id: 'year-1', p_confirmation: 'PERMANENT_DELETE', p_reason: 'retired at close' })
-  assert.deepEqual(rpcCallsMade[5].args, { p_program_id: 'program-1', p_confirmation: 'PERMANENT_DELETE' })
-  assert.deepEqual(rpcCallsMade[6].args, { p_student_id: 'student-1', p_triggered_at: '2026-11-25' })
-  assert.deepEqual(rpcCallsMade[7].args, {
+  assert.deepEqual(rpcCallsMade[2].args, { p_year_id: 'year-1' })
+  assert.deepEqual(rpcCallsMade[3].args, { p_year_id: 'year-1', p_reason: 'retired at close' })
+  assert.deepEqual(rpcCallsMade[4].args, { p_year_id: 'year-1' })
+  assert.deepEqual(rpcCallsMade[5].args, { p_year_id: 'year-1', p_confirmation: 'PERMANENT_DELETE', p_reason: 'retired at close' })
+  assert.deepEqual(rpcCallsMade[6].args, { p_program_id: 'program-1', p_confirmation: 'PERMANENT_DELETE' })
+  assert.deepEqual(rpcCallsMade[7].args, { p_student_id: 'student-1', p_triggered_at: '2026-11-25' })
+  assert.deepEqual(rpcCallsMade[8].args, {
     p_email: 'user@example.fr', p_name: 'Nom', p_role: 'coach', p_institution_id: 'inst-1'
   })
-  assert.deepEqual(rpcCallsMade[8].args, { p_invitation_id: 'inv-1' })
-  assert.deepEqual(rpcCallsMade[9].args, { p_invitation_id: 'inv-1', p_reason: 'revoked' })
+  assert.deepEqual(rpcCallsMade[9].args, { p_invitation_id: 'inv-1' })
+  assert.deepEqual(rpcCallsMade[10].args, { p_invitation_id: 'inv-1', p_reason: 'revoked' })
 
   const fromCalls = calls.filter(call => call.kind === 'from')
   assert.equal(fromCalls.length, 1)

@@ -111,7 +111,7 @@ test('scenario 13: changing institution_id cannot bypass access guards', async (
   assert.equal(canAccessInstitution(director, 'inst-second'), false)
 })
 
-test('scenarios 14,15: invitation acceptance creates correct pending membership and duplicates are prevented', async () => {
+test('scenarios 14,15: invitation acceptance activates membership immediately and duplicates are prevented', async () => {
   const db = await buildSeed()
   db.institutions.push({ id: 'inst-test', code: 'TEST', nameAr: 'اختبار', nameFr: 'Test', nameEn: 'Test' })
   const platformOwner = {
@@ -147,7 +147,7 @@ test('scenarios 14,15: invitation acceptance creates correct pending membership 
   const accepted = await acceptInvitation(db, invite.token, { password: 'Test1234!' })
   assert.equal(accepted.ok, true)
   assert.equal(accepted.user.role, 'coach')
-  assert.equal(accepted.user.membershipStatus, 'pending')
+  assert.equal(accepted.user.membershipStatus, 'active')
   assert.equal(accepted.user.institutionId, 'inst-test')
 
   const again = await acceptInvitation(db, invite.token, { password: 'Test1234!' })

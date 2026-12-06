@@ -337,3 +337,36 @@ test('ambiguous legacy BARÈME rows are cleaned without touching archived histor
   assert.equal(active.rows[2].assigned, null)
   assert.equal(JSON.stringify(archived.rows), archivedSnapshot, 'archived legacy rows stay unchanged')
 })
+
+test('training-year cleanup removes only year-linked programs and their archive metadata', async () => {
+  const db = await buildSeed()
+  const director = user(db, 'u-director')
+  const year = db.trainingYears.find(item => item.id === 'year-main-demo')
+  const yearProgram = addProgram(db, director, {
+    institutionId: 'inst-main', trainingYearId: year.id,
+    ...programFile({ title: 'Programme annuel', fileName: 'annuel.pdf' })
+  })
+  const institutionProgram = addProgram(db, director, {
+    institutionId: 'inst-main',
+    ...programFile({ title: 'Programme institutionnel', fileName: 'institution.pdf' })
+  })
+  assert.equal(yearProgram.ok, true)
+  assert.equal(institutionProgram.ok, true)
+
+  assert.equal(archiveProgram(db, director, yearProgram.program.id).ok, true)
+  assert.equal(permanentlyDeleteProgram(db, director, yearProgram.program.id, {
+    confirmation: 'PERMANENT_DELETE', reason: 'year cleanup fixture'
+  }).ok, true)
+  assert.equal(db.programHistoryArchives[0].trainingYearId, year.id)
+
+  assert.equal(closeTrainingYear(db, director, year.id).ok, true)
+  const counts = (await import('../src/lib/db.js')).yearCleanupCounts(db, year.id)
+  assert.equal(counts.programs, 0)
+  assert.equal(counts.programArchives, 1)
+  const archived = archiveTrainingYear(db, director, year.id, { reason: 'end of training year' })
+  assert.equal(archived.ok, true)
+  assert.equal(db.programHistoryArchives.some(item => item.trainingYearId === year.id), false)
+  assert.equal(db.programs.some(item => item.trainingYearId === year.id), false)
+  assert.equal(db.programs.some(item => item.id === institutionProgram.program.id), true)
+  assert.equal(db.programHistoryArchives.length, 0, 'year-specific deleted file metadata is not retained')
+})

@@ -4,10 +4,10 @@ import fs from 'node:fs'
 
 const read = relative => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
 
-test('active tests describe Platform Owner approval, not a supervisor role', () => {
+test('active invitation tests require immediate activation, not Platform Owner approval', () => {
   const roles = read('tests/roles-and-invitations.test.js')
   assert.doesNotMatch(roles, /requires supervisor approval/)
-  assert.match(roles, /requires Platform Owner approval/)
+  assert.match(roles, /immediately activates the invited member/)
   assert.doesNotMatch(roles, /supervisor boundaries remain exact/)
   assert.match(roles, /director, admin and Platform Owner boundaries remain exact/)
 })
