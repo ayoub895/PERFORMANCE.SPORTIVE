@@ -8,6 +8,9 @@
 import {
   createClient
 } from '@supabase/supabase-js'
+import {
+  resolveAuthFlow
+} from './supabase/authCallback.js'
 
 const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : {}
 
@@ -28,6 +31,11 @@ const configuredKey = readEnv(
 const configuredFunctionsUrl = readEnv('VITE_SUPABASE_FUNCTIONS_URL', 'VITE_SUPABASE_URL', 'VITE_PUBLIC_SUPABASE_URL')
 const forcedMode = readEnv('VITE_DATA_MODE').toLowerCase()
 const isProductionBuild = env.PROD === true || env.MODE === 'production'
+// Invitation e-mails from Supabase Auth use the implicit flow by design. Keep
+// PKCE for the rest of the application and switch only on the invite callback.
+const authFlow = resolveAuthFlow(
+  typeof window !== 'undefined' && window.location ? window.location.href : ''
+)
 
 function hasUsableConfiguration() {
   if (!configuredUrl || !configuredKey) return false
@@ -44,7 +52,7 @@ function createConfiguredClient() {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
-        flowType: 'pkce',
+        flowType: authFlow,
         storageKey: 'ps_supabase_auth'
       },
       global: {

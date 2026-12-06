@@ -44,6 +44,7 @@ import {
 import {
   acceptExistingSessionInvitation,
   onAuthStateChange,
+  resolveInvitationSession,
   signInWithPassword,
   signOut as supabaseSignOut,
   acceptInvitationWithSession
@@ -108,6 +109,8 @@ export function AppProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const [ready, setReady] = useState(false)
   const [institutionLoadError, setInstitutionLoadError] = useState(null)
+  const [invitationEmail, setInvitationEmail] = useState('')
+  const [invitationError, setInvitationError] = useState('')
   const toastId = useRef(0)
   const refreshRef = useRef(null)
   const institutionOverrideRef = useRef(null)
@@ -171,11 +174,18 @@ const inviteParam = new URLSearchParams(window.location.search).get('invite')
 let snapshot = null
 
 if (inviteParam) {
-  // Do not redeem silently at boot. The recipient first sets their own
-  // password on the invitation form after the Auth invitation/magic link
-  // establishes the session; only then is accept_invitation called. Keep the UI
-  // signed-out here so LoginPage, with the token prefilled from the URL,
-  // stays visible; the token stays in the URL until the form succeeds.
+  // Consume the Auth callback returned by the invitation e-mail (implicit hash
+  // tokens, or token_hash when the project template uses it) before showing the
+  // password form. Do not redeem the application invitation silently here: the
+  // recipient first chooses a password, then LoginPage calls accept_invitation.
+  try {
+    const invitationSession = await resolveInvitationSession(getSupabase())
+    if (!cancelled && invitationSession?.user?.email) {
+      setInvitationEmail(invitationSession.user.email)
+    }
+  } catch (error) {
+    if (!cancelled) setInvitationError(error?.code || 'invitation_session_required')
+  }
   snapshot = null
 } else {
   snapshot = await loadSnapshot({
@@ -323,6 +333,8 @@ if (snapshot) {
           ? await acceptInvitationWithSession(email, password, token)
           : await acceptExistingSessionInvitation(token, password)
         if (result?.needsInvitationSession) return { ok: false, error: 'invitation_session_required' }
+        if (result?.email) setInvitationEmail(result.email)
+        setInvitationError('')
         try {
           const cleanUrl = new URL(window.location.href)
           if (cleanUrl.searchParams.has('invite')) {
@@ -330,7 +342,17 @@ if (snapshot) {
             window.history.replaceState({}, document.title, `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`)
           }
         } catch { /* optional */ }
-        const snapshot = await loadSnapshot({ institutionId: institutionOverrideRef.current })
+        // The RPC and my_context verification above have already confirmed the
+        // active membership. A snapshot failure is therefore a load problem,
+        // not an acceptance failure: tell the recipient clearly and keep retry
+        // safe instead of misreporting an invalid invitation.
+        let snapshot
+        try {
+          snapshot = await loadSnapshot({ institutionId: institutionOverrideRef.current })
+        } catch (error) {
+          console.error('Invitation accepted but snapshot load failed:', error)
+          return { ok: false, error: 'invitation_accepted_reload_failed' }
+        }
         setDb(snapshot.db)
         setUser(snapshot.user)
         setBackend(snapshot.status)
@@ -679,12 +701,14 @@ if (snapshot) {
     canDo: action => can(user, action),
     backendStatus: backend,
     supabase: backend,
-    supabaseClient: isSupabaseMode() ? getSupabase() : null
+    supabaseClient: isSupabaseMode() ? getSupabase() : null,
+    invitationEmail,
+    invitationError
   }), [
     ready, db, user, lang, t, setLang, login, acceptInvitation, logout, navigate, route,
     institutionId, institution, institutionOverride, visibleInstitutions, institutionLoadError,
     effectiveYearId, mutate, createInstitution, refresh, sendInvitation, manageInvitation, manageAccount, manageYear,
-    toast, toasts, dismissToast, backend
+    toast, toasts, dismissToast, backend, invitationEmail, invitationError
   ])
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
