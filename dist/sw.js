@@ -1,6 +1,6 @@
 /* Performance Sportive — service worker (static implementation only). */
 const CACHE_PREFIX = 'performance-sportive-'
-const CACHE = CACHE_PREFIX + 'v5'
+const CACHE = CACHE_PREFIX + 'v6'
 
 const CORE_ASSETS = [
   '/',
