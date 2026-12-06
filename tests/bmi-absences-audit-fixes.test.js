@@ -15,6 +15,7 @@ import {
   addStudent,
   saveAttendance,
   sectionById,
+  addStudentNote,
   studentSummary,
   buildSeed,
   markRehabHandled
@@ -91,6 +92,18 @@ test('attendance notes are saved, updated and preserved across a reload-like rea
   assert.equal(db.attendance.length, 1)
   assert.equal(db.attendance[0].note, 'Retour prévu lundi')
   assert.equal(db.attendance[0].absenceReason, 'maladie')
+})
+
+test('student note is stamped with the student training year and appears in the year summary', async () => {
+  const db = makeDb()
+  db.students[0].trainingYearId = 'y1'
+  const res = addStudentNote(db, admin, 's1', '  Bonne progression  ')
+  assert.equal(res.ok, true)
+  assert.equal(res.note.trainingYearId, 'y1')
+  assert.equal(res.note.text, 'Bonne progression')
+  const summary = studentSummary(db, db.students[0], { trainingYearId: 'y1' })
+  assert.equal(summary.notes.length, 1)
+  assert.equal(summary.notes[0].id, res.note.id)
 })
 
 test('legacy ordinary record remains readable and can be preserved', async () => {
