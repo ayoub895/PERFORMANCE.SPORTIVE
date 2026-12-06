@@ -1,4 +1,4 @@
-// Hand-written TypeScript types for the NEW Supabase schema (0001-0011).
+// Hand-written TypeScript types for the Supabase schema chain (0001-0047).
 // They are prepared for review; regenerate from a live database only after an
 // explicitly authorised deployment. No secrets are present here.
 
@@ -16,7 +16,13 @@ export interface ProfileRow {
   id: string
   email: string
   full_name: string
-  role: AppRole
+  platform_role: AppRole | null
+  phone: string | null
+  avatar_path: string | null
+  preferred_language: string
+  account_status: string
+  suspended_at: string | null
+  deleted_at: string | null
   legacy_role: string | null
   role_normalized_from: string | null
   role_normalized_at: string | null
@@ -128,6 +134,185 @@ export interface AuditLogRow {
   request_id: string | null
 }
 
+export interface InstitutionRow {
+  id: string
+  code: string
+  name_ar: string
+  name_fr: string
+  name_en: string
+  logo_path: string | null
+  is_active: boolean
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SectionRow {
+  id: string
+  institution_id: string
+  name_ar: string
+  name_fr: string
+  name_en: string
+  created_at: string
+  created_by: string | null
+  updated_at: string
+}
+
+export interface TrainingYearRow {
+  id: string
+  institution_id: string
+  label: string
+  start_date: string | null
+  end_date: string | null
+  status: YearStatus
+  archived: boolean
+  deletion_pending: boolean
+  deletion_requested_by: string | null
+  deletion_requested_at: string | null
+  created_at: string
+  created_by: string | null
+  updated_at: string
+}
+
+export interface TestDefinitionRow {
+  id: string
+  institution_id: string
+  key: 'hold' | 'forearm' | 'abs' | 'navette'
+  name_ar: string
+  name_fr: string
+  name_en: string
+  unit: string | null
+  canonical_unit: string | null
+  seconds: boolean
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface Sur20BarmeRow {
+  id: string
+  institution_id: string
+  gender: Gender
+  version: number
+  label: string
+  scale: 'integer' | 'quarter'
+  levels: Record<string, unknown>
+  warnings: unknown[]
+  active: boolean
+  archived: boolean
+  created_at: string
+  created_by: string | null
+  replaced_version_id: string | null
+}
+
+export interface AttendanceRow {
+  id: string
+  institution_id: string
+  student_id: string
+  training_year_id: string
+  section_id: string | null
+  attendance_date: string
+  status: AttendanceStatus
+  absence_reason: AbsenceReason | null
+  minutes_late: number
+  note: string | null
+  recorded_by: string | null
+  coach_name: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SessionRow {
+  id: string
+  institution_id: string
+  training_year_id: string
+  section_id: string | null
+  coach_id: string | null
+  coach_name: string
+  session_date: string
+  start_time: string
+  end_time: string
+  duration_min: number
+  created_at: string
+  updated_at: string
+}
+
+export type MessageAttachmentKind = 'image' | 'video' | 'audio'
+
+export interface ConversationRow {
+  id: string
+  institution_id: string
+  title: string
+  type: 'direct' | 'group'
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface MessageRow {
+  id: string
+  institution_id: string
+  conversation_id: string
+  sender_id: string
+  sender_name: string
+  body: string
+  attachment_kind: MessageAttachmentKind | null
+  attachment_path: string | null
+  attachment_name: string | null
+  attachment_mime_type: string | null
+  attachment_size: number | null
+  created_at: string
+  edited_at: string | null
+}
+
+export interface ConversationHideRow {
+  id: string
+  institution_id: string
+  conversation_id: string
+  user_id: string
+  hidden_at: string
+}
+
+export interface MessageHideRow {
+  id: string
+  institution_id: string
+  conversation_id: string
+  message_id: string
+  user_id: string
+  hidden_at: string
+}
+
+export interface ProgramRow {
+  id: string
+  institution_id: string
+  training_year_id: string | null
+  title: string
+  description: string
+  file_name: string
+  mime_type: string
+  size_bytes: number
+  storage_path: string
+  version: number
+  archived: boolean
+  supersedes_id: string | null
+  uploaded_by: string | null
+  uploaded_by_name: string
+  uploaded_at: string
+  archived_at: string | null
+  updated_at: string
+}
+
+export interface CoachNotebookRow {
+  id: string
+  owner_id: string
+  institution_id: string
+  student_id: string | null
+  title: string
+  body: string
+  created_at: string
+  updated_at: string
+}
+
 export interface ClientContext {
   user_id: string | null
   role: AppRole | null
@@ -140,12 +325,26 @@ export interface Database {
   public: {
     Tables: {
       profiles: { Row: ProfileRow }
+      institutions: { Row: InstitutionRow }
       institution_memberships: { Row: MembershipRow }
       invitations: { Row: InvitationRow }
+      sections: { Row: SectionRow }
+      training_years: { Row: TrainingYearRow }
+      test_definitions: { Row: TestDefinitionRow }
+      sur20_barmes: { Row: Sur20BarmeRow }
       students: { Row: StudentRow }
       results: { Row: ResultRow }
+      result_status_history: { Row: Record<string, unknown> }
+      attendance: { Row: AttendanceRow }
+      sessions: { Row: SessionRow }
       hooper: { Row: HooperRow }
       measurements: { Row: MeasurementRow }
+      conversations: { Row: ConversationRow }
+      messages: { Row: MessageRow }
+      conversation_hides: { Row: ConversationHideRow }
+      message_hides: { Row: MessageHideRow }
+      programs: { Row: ProgramRow }
+      coach_notebook: { Row: CoachNotebookRow }
       audit_log: { Row: AuditLogRow }
     }
   }

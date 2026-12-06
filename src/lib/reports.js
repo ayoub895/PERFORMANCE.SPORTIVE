@@ -1469,7 +1469,7 @@ export function buildBmiExport(db, lang, options = {}) {
 }
 
 function bmiIndividualHeaders(t) {
-  return [t('students.studentCode'), t('common.name'), t('common.section'), t('common.date'), t('measurements.weight'), t('measurements.height'), 'Age', 'BMI', t('measurements.bmiClassification'), t('measurements.previousBmi'), t('measurements.absoluteDiff'), t('measurements.percentChange')]
+  return [t('students.studentCode'), t('common.name'), t('common.section'), t('common.date'), t('measurements.weight'), t('measurements.height'), t('bmi.age'), t('measurements.bmi'), t('measurements.bmiClassification'), t('measurements.previousBmi'), t('measurements.absoluteDiff'), t('measurements.percentChange')]
 }
 function bmiCollectiveHeaders(t) {
   return [t('common.section'), t('bmi.totalStudents'), t('bmi.validMeasures'), t('bmi.missingMeasures'), t('bmi.adultAvg'), t('bmi.adultMin'), t('bmi.adultMax'), t('bmi.adultCount'), t('bmi.minorCount'), t('bmi.underweight'), t('bmi.normal'), t('bmi.overweight'), t('bmi.obesity_i'), t('bmi.obesity_ii'), t('bmi.obesity_iii')]

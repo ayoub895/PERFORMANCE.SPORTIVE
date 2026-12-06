@@ -271,7 +271,7 @@ export default function ReportsPage() {
 
               <div className="grid-2">
                 <Card title={t('reports.absenceChart')}>
-                  <Donut segments={individual.absenceSegments} emptyLabel={t('reports.noCharts')} />
+                  <Donut segments={individual.absenceSegments} emptyLabel={t('reports.noCharts')} totalLabel={t('common.total')} />
                 </Card>
                 <Card title={t('reports.attendanceHistory')}>
                   <BarChart data={attendanceBarData(individual, t)} emptyLabel={t('reports.noCharts')} />
@@ -552,7 +552,7 @@ export default function ReportsPage() {
 
               <div className="grid-2">
                 <Card title={t('reports.absenceChart')}>
-                  <Donut segments={institutionReport.summaries.absence.segments} emptyLabel={t('reports.noCharts')} />
+                  <Donut segments={institutionReport.summaries.absence.segments} emptyLabel={t('reports.noCharts')} totalLabel={t('common.total')} />
                 </Card>
                 <Card title={t('reports.attendanceHistory')}>
                   <BarChart

@@ -78,7 +78,7 @@ function errorKey(error) {
 }
 
 export default function ProgramsPage() {
-  const { db, institutionId, institution, selectedYearId, lang, t, mutate, toast, canDo, user } = useApp()
+  const { db, institutionId, institution, selectedYearId, lang, t, mutate, toast, canDo, user, supabaseClient } = useApp()
   const canManage = canDo('programs.write')
   const canPermanentlyDelete = canManage && ['director', 'admin'].includes(normalizeRole(user?.role))
   const [open, setOpen] = useState(false)
@@ -205,6 +205,36 @@ export default function ProgramsPage() {
     setDeleteError('')
   }
 
+  // Mint a fresh signed URL at click time: snapshot URLs expire after
+  // 10 minutes and must never be reused as long-lived links.
+  const openProgram = async (program, download = false) => {
+    let url = typeof program.dataUrl === 'string' && program.dataUrl.startsWith('data:')
+      ? program.dataUrl
+      : null
+    if (!url && supabaseClient && program.storagePath) {
+      const { data, error } = await supabaseClient.storage
+        .from('training-programs')
+        .createSignedUrl(program.storagePath, 600)
+      if (error || !data?.signedUrl) {
+        toast(t('errors.generic'), 'error')
+        return
+      }
+      url = data.signedUrl
+    }
+    if (!url) {
+      toast(t('errors.generic'), 'error')
+      return
+    }
+    const anchor = document.createElement('a')
+    anchor.href = url
+    if (download) anchor.download = program.fileName || ''
+    anchor.target = '_blank'
+    anchor.rel = 'noreferrer'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+  }
+
   const permanentlyDelete = async event => {
     event.preventDefault()
     if (!deleteTarget || !canPermanentlyDelete) return
@@ -268,12 +298,8 @@ export default function ProgramsPage() {
                     <td>{program.uploadedAt?.slice(0, 10)}</td>
                     <td>
                       <div className="row-actions">
-                        <a className="btn btn-ghost btn-sm" href={program.dataUrl} target="_blank" rel="noreferrer">
-                          <Eye size={15} /><span>{t('common.view')}</span>
-                        </a>
-                        <a className="btn btn-ghost btn-sm" href={program.dataUrl} download={program.fileName}>
-                          <Download size={15} /><span>{t('common.download')}</span>
-                        </a>
+                        <Button size="sm" variant="ghost" icon={Eye} onClick={() => openProgram(program, false)}>{t('common.view')}</Button>
+                        <Button size="sm" variant="ghost" icon={Download} onClick={() => openProgram(program, true)}>{t('common.download')}</Button>
                         {canManage && !program.archived ? (
                           <>
                             <Button size="sm" variant="ghost" icon={Upload} onClick={() => openReplace(program)}>{t('programs.replace')}</Button>

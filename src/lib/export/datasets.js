@@ -290,7 +290,7 @@ export function analysisExportDefinition({
     speedKmh: row.metrics?.conversion?.speedKmh ?? '',
     speedMs: row.metrics?.conversion?.speedMs ?? '',
     reps: row.metrics?.conversion?.repetitionsPerSecond ?? '',
-    status: row.scored ? t('analysis.scored') : missingReasonLabel(row.missingReason, t)
+    status: row.eligible ? t('analysis.scored') : missingReasonLabel(row.missingReason, t)
   }))
 
   return baseDefinition({
@@ -314,7 +314,7 @@ export function analysisExportDefinition({
       {
         name: t('analysis.distribution'),
         columns: distributionColumns,
-        rows: (analysis.distribution || []).map(bucket => ({ bucket: bucket.label, count: bucket.count }))
+        rows: (analysis.distribution || []).map(bucket => ({ bucket: bucket.label || bucket.key, count: bucket.count }))
       },
       {
         name: t('analysis.sectionBreakdown'),

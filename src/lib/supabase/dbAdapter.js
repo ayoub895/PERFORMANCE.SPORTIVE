@@ -36,10 +36,6 @@ function snakeToCamel(key) {
   return key.replace(/_([a-z0-9])/g, (_, char) => char.toUpperCase())
 }
 
-function camelToSnake(key) {
-  return key.replace(/([A-Z])/g, '_$1').toLowerCase()
-}
-
 function isUuid(value) {
   return typeof value === 'string' && UUID_RE.test(value)
 }
@@ -157,16 +153,16 @@ const TABLES = [
     from: { occurred_at: 'at' }
   },
   {
-    domain: 'attendance', table: 'attendance', writable: true, deletable: false,
-    columns: ['id', 'institution_id', 'student_id', 'training_year_id', 'section_id', 'attendance_date', 'status',
+    domain: 'attendance', table: 'attendance', writable: true, deletable: true,
+    columns: ['id', 'institution_id', 'student_id', 'training_year_id', 'section_id', 'session_id', 'attendance_date', 'status',
       'absence_reason', 'minutes_late', 'note', 'recorded_by', 'coach_name', 'created_at', 'updated_at'],
     from: { attendance_date: 'date' },
     to: { date: 'attendance_date' }
   },
   {
-    domain: 'sessions', table: 'sessions', writable: true, deletable: false,
+    domain: 'sessions', table: 'sessions', writable: true, deletable: true,
     columns: ['id', 'institution_id', 'training_year_id', 'section_id', 'coach_id', 'coach_name', 'session_date',
-      'start_time', 'end_time', 'duration_min', 'created_at'],
+      'start_time', 'end_time', 'duration_min', 'topic', 'training_type', 'note', 'created_at', 'updated_at'],
     from: { session_date: 'date', start_time: 'start', end_time: 'end' },
     to: { date: 'session_date', start: 'start_time', end: 'end_time' }
   },
@@ -196,13 +192,26 @@ const TABLES = [
   },
   {
     domain: 'conversations', table: 'conversations', writable: true, deletable: false,
-    columns: ['id', 'institution_id', 'title', 'created_by', 'created_at', 'updated_at']
+    columns: ['id', 'institution_id', 'title', 'type', 'created_by', 'created_at', 'updated_at']
   },
   {
     domain: 'messages', table: 'messages', writable: true, deletable: false,
-    columns: ['id', 'institution_id', 'conversation_id', 'sender_id', 'sender_name', 'body', 'created_at'],
-    from: { conversation_id: 'conversationId' },
-    to: { conversationId: 'conversation_id' }
+    columns: ['id', 'institution_id', 'conversation_id', 'sender_id', 'sender_name', 'body', 'created_at', 'edited_at',
+      'attachment_kind', 'attachment_path', 'attachment_name', 'attachment_mime_type', 'attachment_size'],
+    from: { conversation_id: 'conversationId', edited_at: 'editedAt' },
+    to: { conversationId: 'conversation_id', editedAt: 'edited_at' }
+  },
+  {
+    domain: 'conversationHides', table: 'conversation_hides', writable: true, deletable: true,
+    columns: ['id', 'institution_id', 'conversation_id', 'user_id', 'hidden_at'],
+    from: { conversation_id: 'conversationId', user_id: 'userId', hidden_at: 'hiddenAt' },
+    to: { conversationId: 'conversation_id', userId: 'user_id', hiddenAt: 'hidden_at' }
+  },
+  {
+    domain: 'messageHides', table: 'message_hides', writable: true, deletable: true,
+    columns: ['id', 'institution_id', 'conversation_id', 'message_id', 'user_id', 'hidden_at'],
+    from: { conversation_id: 'conversationId', message_id: 'messageId', user_id: 'userId', hidden_at: 'hiddenAt' },
+    to: { conversationId: 'conversation_id', messageId: 'message_id', userId: 'user_id', hiddenAt: 'hidden_at' }
   },
   {
     domain: 'programs', table: 'programs', writable: true, deletable: false,
@@ -256,6 +265,7 @@ const OPERATIONAL_DOMAINS = new Set([
   'sections', 'trainingYears', 'tests', 'sur20Barmes', 'barmes', 'students', 'notes',
   'results', 'resultStatusHistory', 'attendance', 'sessions', 'rehabHandled',
   'hooper', 'measurements', 'testCancellations', 'conversations', 'messages',
+  'conversationHides', 'messageHides',
   'programs', 'coachNotebook', 'yearHistoryArchives', 'programHistoryArchives',
   'ambiguousBarmeCleanupLog'
 ])
@@ -282,7 +292,7 @@ function applyOverride(target, sourceKey, override, value) {
   target[override] = value
 }
 
-function fromRemote(config, row) {
+export function fromRemote(config, row) {
   const domainRow = {}
   for (const [column, value] of Object.entries(row || {})) {
     const genericKey = snakeToCamel(column)
@@ -303,25 +313,38 @@ function fromRemote(config, row) {
       if (key in domainRow) domainRow[key] = normalizeDate(domainRow[key])
     }
   }
+  // Postgres TIME columns arrive as HH:MM:SS; the domain/UI use HH:MM.
+  for (const key of ['start', 'end']) {
+    if (typeof domainRow[key] === 'string' && domainRow[key].length > 5) domainRow[key] = domainRow[key].slice(0, 5)
+  }
   return domainRow
 }
 
-function toRemote(config, row, previousRow = null) {
+export function toRemote(config, row, previousRow = null) {
   const remote = {}
+  if (!row || typeof row !== 'object') return remote
   for (const column of config.columns) {
-    if (!(column in row)) {
+    // Resolve the domain source key BEFORE testing presence. Domain rows are
+    // camelCase (institutionId, date, conversationId, editedAt, ...), while
+    // config.columns are snake_case SQL names. Testing `column in row` first
+    // silently dropped every mapped/underscore column (institution_id,
+    // attendance_date, session_date, start_time, absence_reason,
+    // conversation_id, edited_at, ...). Prefer an explicit config.to mapping,
+    // then the generic camelCase key, then the exact column name.
+    const candidates = []
+    if (config.to) {
+      for (const [domainKey, sqlColumn] of Object.entries(config.to)) {
+        if (sqlColumn === column) candidates.push(domainKey)
+      }
+    }
+    candidates.push(snakeToCamel(column))
+    if (!candidates.includes(column)) candidates.push(column)
+    const sourceKey = candidates.find(key => key in row)
+    if (sourceKey === undefined) {
       if (previousRow && column in previousRow && ['storage_path', 'logo_path'].includes(column)) remote[column] = previousRow[column]
       continue
     }
-    let value = row[column]
-    const genericKey = camelToSnake(column)
-    let sourceKey = genericKey
-    if (config.to) {
-      for (const [domainKey, sqlColumn] of Object.entries(config.to)) {
-        if (sqlColumn === column && domainKey in row) sourceKey = domainKey
-      }
-    }
-    value = row[sourceKey]
+    let value = row[sourceKey]
     if (config.to && Object.prototype.hasOwnProperty.call(config.to, sourceKey)) {
       const override = config.to[sourceKey]
       if (typeof override === 'function') value = override(value)
@@ -420,10 +443,10 @@ function mapUser({ authUser, profile, context, memberships, accessRows, institut
   }
 }
 
-async function signedUrl(repos, bucket, path) {
+async function signedUrl(repos, bucket, path, seconds = 600) {
   if (!path || !bucket) return null
   try {
-    return await repos.client.storage.from(bucket).createSignedUrl(path, 600).then(({ data, error }) => {
+    return await repos.client.storage.from(bucket).createSignedUrl(path, seconds).then(({ data, error }) => {
       if (error) throw error
       return data?.signedUrl || null
     })
@@ -498,6 +521,22 @@ const platformRows = unwrap(platformResponse)
   // institutions for the fixed Platform Owner. Do not issue stale table reads.
   const accessRows = []
   const profileRows = await repos.selectTable('profiles')
+  // Conversation membership and read receipts are normalized derived rows:
+  // the domain uses participantIds[]/readBy[] while SQL stores one row per
+  // participant/read. They are loaded separately and merged below so every
+  // existing authorization check keeps working unchanged.
+  const participantRows = await repos.selectTable('conversation_participants')
+  const messageReadRows = await repos.selectTable('message_reads')
+  // Peer membership rows are not visible to a coach through the memberships
+  // RLS (that requires users.write), so the picker directory comes from the
+  // narrow app.conversation_members() RPC. Until migration 0047 is applied
+  // this fails closed to the membership rows already loaded above.
+  let conversationMemberRows = []
+  try {
+    conversationMemberRows = await repos.conversationMembers()
+  } catch (error) {
+    console.warn('conversation_members RPC unavailable; falling back to loaded memberships:', error?.code || error?.message || error)
+  }
 
   const membershipByUser = new Map()
   for (const membership of membershipRows || []) {
@@ -554,6 +593,46 @@ const platformRows = unwrap(platformResponse)
   }
   for (const config of TABLES) db[config.domain] = (tableRequests[config.domain] || []).map(row => fromRemote(config, row))
 
+  // Enrich peer users with directory institution/role when the membership
+  // row itself was not visible to this caller (coach without users.write).
+  const memberByUser = new Map((conversationMemberRows || []).map(row => [row.user_id, row]))
+  for (const profile of db.users || []) {
+    const member = memberByUser.get(profile.id)
+    if (!member) continue
+    if (!profile.role) profile.role = normalizeRole(member.role)
+    if (!profile.institutionId) profile.institutionId = member.institution_id
+    if (!profile.avatarPath && member.avatar_path) profile.avatarPath = member.avatar_path
+    if (profile.membershipStatus !== 'active') profile.membershipStatus = 'active'
+    profile.conversationInstitutionId = member.institution_id
+  }
+
+  const participantsByConversation = new Map()
+  for (const row of participantRows || []) {
+    if (!row?.conversation_id || !row?.user_id) continue
+    const list = participantsByConversation.get(row.conversation_id) || []
+    if (!list.includes(row.user_id)) list.push(row.user_id)
+    participantsByConversation.set(row.conversation_id, list)
+  }
+  for (const conversation of db.conversations || []) {
+    const fromRows = participantsByConversation.get(conversation.id) || []
+    conversation.participantIds = fromRows.length
+      ? fromRows
+      : Array.from(new Set([conversation.createdBy, ...(conversation.participantIds || [])].filter(Boolean)))
+    if (!conversation.type) conversation.type = conversation.participantIds.length === 2 ? 'direct' : 'group'
+  }
+
+  const readsByMessage = new Map()
+  for (const row of messageReadRows || []) {
+    if (!row?.message_id || !row?.user_id) continue
+    const list = readsByMessage.get(row.message_id) || []
+    if (!list.includes(row.user_id)) list.push(row.user_id)
+    readsByMessage.set(row.message_id, list)
+  }
+  for (const message of db.messages || []) {
+    message.readBy = readsByMessage.get(message.id) || (message.senderId ? [message.senderId] : [])
+    if (message.editedAt === undefined) message.editedAt = null
+  }
+
   // Derived UI fields: private Storage paths become short-lived signed URLs.
   db.programs = await Promise.all((db.programs || []).map(async program => ({
     ...program,
@@ -563,6 +642,18 @@ const platformRows = unwrap(platformResponse)
     ...institution,
     logoDataUrl: await signedUrl(repos, 'institution-logos', institution.logoPath)
   })))
+  // Conversation attachments and avatars use longer-lived signed URLs than
+  // program downloads (which are minted on demand at click time).
+  db.messages = await Promise.all((db.messages || []).map(async message => (
+    message.attachmentPath
+      ? { ...message, attachmentUrl: await signedUrl(repos, 'conversation-media', message.attachmentPath, 3600) }
+      : message
+  )))
+  db.users = await Promise.all((db.users || []).map(async profile => (
+    profile.avatarPath
+      ? { ...profile, avatarUrl: await signedUrl(repos, 'avatars', profile.avatarPath, 3600) }
+      : profile
+  )))
 
   const user = mapUser({
     authUser: authData.user,
@@ -633,16 +724,90 @@ async function uploadProgramFile(repos, program) {
   return repos.uploadProgramFile(program.institutionId, program.fileName, bytes, contentType)
 }
 
-function changedPairs(draftRows, previousRows) {
+function changedPairs(draftRows, previousRows, config = null) {
+  // Domain snapshots carry derived UI fields that are persisted through their
+  // own tables (messages.readBy -> message_reads, conversations.participantIds
+  // -> conversation_participants). They must not make the parent row look
+  // changed, otherwise a read receipt would attempt an UPDATE on a message
+  // owned by another participant and fail under RLS.
+  const comparable = row => {
+    if (!row) return row
+    const copy = { ...row }
+    if (config?.domain === 'messages') delete copy.readBy
+    if (config?.domain === 'conversations') {
+      delete copy.participantIds
+      // conversations.updated_at is maintained by DB triggers (insert/edit);
+      // clients have no UPDATE policy on conversations, so never diff it.
+      delete copy.updatedAt
+    }
+    return copy
+  }
   const previousById = new Map((previousRows || []).map(row => [row.id, row]))
   const draftById = new Map((draftRows || []).map(row => [row.id, row]))
   const changed = []
   for (const [id, row] of draftById) {
     const previous = previousById.get(id)
-    if (!previous || JSON.stringify(row) !== JSON.stringify(previous)) changed.push({ row, previous })
+    if (!previous || JSON.stringify(comparable(row)) !== JSON.stringify(comparable(previous))) {
+      changed.push({ row, previous })
+    }
   }
   const removed = (previousRows || []).filter(row => !draftById.has(row.id)).map(row => row.id)
   return { changed, removed }
+}
+
+async function uploadConversationMedia(repos, row) {
+  const { bytes, contentType } = dataUrlToBytes(row.attachmentDataUrl)
+  const safeName = String(row.attachmentName || 'media').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80)
+  const objectPath = `${row.institutionId}/${row.conversationId}/${Date.now()}-${safeName}`
+  const { error } = await repos.client.storage.from('conversation-media')
+    .upload(objectPath, bytes, { contentType: row.attachmentMimeType || contentType, upsert: false })
+  if (error) throw error
+  return objectPath
+}
+
+// Best-effort saga compensation for persistMutations. This is NOT a database
+// transaction: cross-table writes are sequential PostgREST calls, so on failure
+// we undo completed domains in reverse order (delete inserts, restore updates
+// and deletes, remove freshly uploaded objects) and report any remainder as
+// partial. RPC-managed permanent deletions cannot be undone and are flagged
+// irreversible by the caller.
+async function rollbackCompleted(repos, completed) {
+  const failures = []
+  for (const entry of [...completed].reverse()) {
+    try {
+      if (entry.derived) {
+        for (const part of [...entry.derived].reverse()) {
+          const ids = (part.rows || []).map(row => row?.id).filter(Boolean)
+          if (ids.length) await repos.deleteRows(part.table, ids)
+        }
+        continue
+      }
+      const { config } = entry
+      if (entry.insertedIds?.length) await repos.deleteRows(config.table, entry.insertedIds)
+      if (entry.updatedPrevious?.length) {
+        if (config.domain === 'institutions') {
+          const rows = entry.updatedPrevious.map(row => {
+            const copy = { ...row }
+            delete copy.created_by
+            delete copy.created_at
+            return copy
+          })
+          await repos.updateRows(config.table, rows)
+        } else {
+          await repos.upsertRows(config.table, entry.updatedPrevious)
+        }
+      }
+      if (entry.removedPrevious?.length) await repos.upsertRows(config.table, entry.removedPrevious)
+      for (const upload of entry.uploads || []) {
+        try {
+          await repos.client.storage.from(upload.bucket).remove([upload.path])
+        } catch { /* best effort cleanup of orphaned uploads */ }
+      }
+    } catch (error) {
+      failures.push({ domain: entry.config?.domain || 'derived', message: error?.message || String(error) })
+    }
+  }
+  return failures
 }
 
 async function persistDerivedRows(repos, draft, previous) {
@@ -660,7 +825,11 @@ async function persistDerivedRows(repos, draft, previous) {
       })
     }
   }
-  if (participantRows.length) await repos.insertRows('conversation_participants', participantRows)
+  const inserted = []
+  if (participantRows.length) {
+    const rows = await repos.insertRows('conversation_participants', participantRows)
+    inserted.push({ table: 'conversation_participants', rows: rows || participantRows })
+  }
 
   const previousMessages = new Map((previous.messages || []).map(row => [row.id, row]))
   const readRows = []
@@ -671,7 +840,11 @@ async function persistDerivedRows(repos, draft, previous) {
       readRows.push({ message_id: message.id, user_id: userId })
     }
   }
-  if (readRows.length) await repos.insertRows('message_reads', readRows)
+  if (readRows.length) {
+    const rows = await repos.insertRows('message_reads', readRows)
+    inserted.push({ table: 'message_reads', rows: rows || readRows })
+  }
+  return inserted
 }
 
 export async function persistMutations(draft, previous, options = {}) {
@@ -687,7 +860,7 @@ export async function persistMutations(draft, previous, options = {}) {
   const rpcManagedDeletes = new Set(['trainingYears', 'programs'])
   for (const config of TABLES) {
     if (!config.writable) continue
-    const pair = changedPairs(draft[config.domain] || [], previous?.[config.domain] || [])
+    const pair = changedPairs(draft[config.domain] || [], previous?.[config.domain] || [], config)
     if (pair.removed.length && !config.deletable && !rpcManagedDeletes.has(config.domain)) {
       unsupportedDeletes.push(config.domain)
     }
@@ -700,7 +873,30 @@ export async function persistMutations(draft, previous, options = {}) {
     throw error
   }
 
+  // Preflight: institution creation must go through the atomic RPC, checked
+  // before any write so no domain is half-applied.
+  const institutionPlan = plans.find(plan => plan.config.domain === 'institutions')
+  if (institutionPlan?.changed.some(({ previous: before }) => !before)) {
+    const error = new Error('institution_creation_requires_rpc')
+    error.code = 'institution_creation_requires_rpc'
+    throw error
+  }
+
+  const completed = []
+  let irreversible = false
+  try {
   for (const { config, changed, removed } of plans) {
+    const previousRowsById = new Map((previous?.[config.domain] || []).map(row => [row.id, row]))
+    const domainUploads = []
+    const journal = {
+      config,
+      insertedIds: changed.filter(({ previous: before }) => !before).map(({ row }) => row.id),
+      updatedPrevious: changed.filter(({ previous: before }) => before).map(({ previous: before }) => toRemote(config, before)),
+      removedPrevious: rpcManagedDeletes.has(config.domain)
+        ? []
+        : removed.map(id => previousRowsById.get(id)).filter(Boolean).map(row => toRemote(config, row)),
+      uploads: domainUploads
+    }
     if (config.domain === 'trainingYears') {
       // These lifecycle operations must use their audited, permission-checked
       // RPCs; direct client upserts/deletes would bypass database attribution.
@@ -708,23 +904,30 @@ export async function persistMutations(draft, previous, options = {}) {
         row.deletionPending && !before?.deletionPending
       )
       for (const { row } of deletionRequests) await repos.requestYearDeletion(row.id)
+      if (deletionRequests.length) irreversible = true
       const regularChanges = changed.filter(({ row, previous: before }) =>
         !(row.deletionPending && !before?.deletionPending)
       )
       for (const id of removed) await repos.permanentlyDeleteYear(id, 'PERMANENT_DELETE')
+      if (removed.length) irreversible = true
       if (regularChanges.length) {
         await repos.upsertRows(config.table, regularChanges.map(({ row, previous: before }) =>
           toRemote(config, row, before ? toRemote(config, before) : null)
         ))
       }
+      completed.push(journal)
       continue
     }
     if (config.domain === 'programs' && removed.length) {
       for (const id of removed) await repos.permanentlyDeleteProgram(id, 'PERMANENT_DELETE')
+      irreversible = true
     } else if (removed.length) {
       await repos.deleteRows(config.table, removed)
     }
-    if (!changed.length) continue
+    if (!changed.length) {
+      if (removed.length) completed.push(journal)
+      continue
+    }
 
     if (config.domain === 'rehabHandled') {
       const additions = changed.filter(({ previous: before }) => !before)
@@ -737,6 +940,8 @@ export async function persistMutations(draft, previous, options = {}) {
           toRemote(config, row, before ? toRemote(config, before) : null)
         ))
       }
+      if (additions.length) irreversible = true
+      completed.push(journal)
       continue
     }
 
@@ -754,6 +959,7 @@ export async function persistMutations(draft, previous, options = {}) {
         const remote = toRemote(config, row, before ? toRemote(config, before) : null)
         if (row.logo?.dataUrl && String(row.logo.dataUrl).startsWith('data:')) {
           remote.logo_path = await uploadInstitutionLogo(repos, row.id, row.logo)
+          domainUploads.push({ bucket: 'institution-logos', path: remote.logo_path })
         }
         // created_by is immutable and was already verified by the database
         // trigger. Do not include it in an UPDATE payload.
@@ -762,6 +968,7 @@ export async function persistMutations(draft, previous, options = {}) {
         updates.push(remote)
       }
       await repos.updateRows(config.table, updates)
+      completed.push(journal)
       continue
     }
 
@@ -771,14 +978,30 @@ export async function persistMutations(draft, previous, options = {}) {
       if (config.domain === 'programs') {
         if (typeof row.dataUrl === 'string' && row.dataUrl.startsWith('data:')) {
           remote.storage_path = await uploadProgramFile(repos, row)
+          domainUploads.push({ bucket: 'training-programs', path: remote.storage_path })
+        }
+      }
+      if (config.domain === 'messages') {
+        if (typeof row.attachmentDataUrl === 'string' && row.attachmentDataUrl.startsWith('data:')) {
+          remote.attachment_path = await uploadConversationMedia(repos, row)
+          domainUploads.push({ bucket: 'conversation-media', path: remote.attachment_path })
         }
       }
       rows.push(remote)
     }
     await repos.upsertRows(config.table, rows)
+    completed.push(journal)
   }
 
-  await persistDerivedRows(repos, draft, previous || {})
+  const derivedInserted = await persistDerivedRows(repos, draft, previous || {})
+  if (derivedInserted?.length) completed.push({ config: { domain: '__derived__', table: '__derived__' }, derived: derivedInserted })
+  } catch (error) {
+    const rollbackFailures = await rollbackCompleted(repos, completed)
+    error.partial = irreversible || rollbackFailures.length > 0
+    error.rollbackFailures = rollbackFailures
+    if (!error.code) error.code = error.partial ? 'storage_partial' : 'storage'
+    throw error
+  }
   return loadSnapshot(options)
 }
 

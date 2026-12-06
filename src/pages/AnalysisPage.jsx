@@ -106,7 +106,7 @@ function GeneralAnalysis() {
   }), [db, institutionId, testKey, effectiveYearId, sectionId])
 
   const distributionData = (analysis.summary?.distribution || []).map(bucket => ({
-    label: bucket.label,
+    label: bucket.label || bucket.key,
     value: bucket.count
   }))
 
@@ -119,7 +119,9 @@ function GeneralAnalysis() {
 
   const sectionData = (analysis.sections || []).map(entry => ({
     label: sectionName(entry.section, lang),
-    value: entry.summary?.averageScore ?? 0
+    // Missing averages stay null (never an invented zero) so the chart renders
+    // them as “—” instead of a zero-height real value.
+    value: entry.summary?.averageScore ?? null
   }))
 
   const scoredCount = analysis.summary.withResult
@@ -196,9 +198,9 @@ function GeneralAnalysis() {
 
           <Card title={t('analysis.rawAverage')} subtitle={averageRawLabel}>
             <div className="inline-summary">
-              <span>{t('analysis.directionHigher')}: <strong>{analysis.summary.direction === 'lower' ? t('analysis.directionLower') : t('analysis.directionHigher')}</strong></span>
-              {analysis.summary.nonQuarterCount > 0 ? (
-                <Badge tone="warning">{t('analysis.nonQuarterNote', { count: analysis.summary.nonQuarterCount })}</Badge>
+              <span>{t('analysis.directionHigher')}: <strong>{analysis.direction === 'lower' ? t('analysis.directionLower') : t('analysis.directionHigher')}</strong></span>
+              {analysis.summary.nonQuarterScores > 0 ? (
+                <Badge tone="warning">{t('analysis.nonQuarterNote', { count: analysis.summary.nonQuarterScores })}</Badge>
               ) : null}
             </div>
             {isNavette ? (
@@ -304,7 +306,7 @@ function GeneralAnalysis() {
                       {isNavette ? <td>{formatScore(row.metrics?.conversion?.speedMs, 3)}</td> : null}
                       {showsReps ? <td>{row.metrics?.conversion?.repetitionsPerSecond !== undefined ? formatScore(row.metrics.conversion.repetitionsPerSecond, 3) : '—'}</td> : null}
                       <td>
-                        {row.scored
+                        {row.eligible
                           ? <Badge tone="success">{t('analysis.scored')}</Badge>
                           : <Badge tone="warning">{missingLabel(row.missingReason, t)}</Badge>}
                       </td>
@@ -321,7 +323,7 @@ function GeneralAnalysis() {
 }
 
 function CollectiveBmiAnalysis() {
-  const { db, institutionId, lang, t, selectedYearId, setSelectedYearId, user, institutionOverride, canDo, toast } = useApp()
+  const { db, institutionId, lang, t, selectedYearId, setSelectedYearId, user, institutionOverride, canDo } = useApp()
   const years = useMemo(() => listTrainingYears(db, institutionId, { includeArchived: false }), [db, institutionId])
   const sections = useMemo(() => (db.sections || []).filter(s => s.institutionId === institutionId), [db, institutionId])
   const [yearId, setYearId] = useState(selectedYearId || years.find(y => y.status === 'active')?.id || years[0]?.id || '')
@@ -341,16 +343,13 @@ function CollectiveBmiAnalysis() {
   const changeYear = nextId => { setYearId(nextId); setSelectedYearId(nextId) }
 
   const exportBmi = async (format) => {
-    try {
-      const opts = { actor: user, override: institutionOverride, institutionId, trainingYearId: effectiveYearId || null, sectionId: sectionId || null }
-      if (format === 'csv') exportBmiCsv(db, lang, opts)
-      if (format === 'xlsx') await exportBmiXlsx(db, lang, opts)
-      if (format === 'docx') await exportBmiDocx(db, lang, opts)
-      if (format === 'pdf') await exportBmiPdf(db, lang, opts)
-      toast(t('bmi.exportGenerated'))
-    } catch {
-      toast(t('common.error'), 'error')
-    }
+    // Let ExportMenu own the single success/error toast: never swallow an
+    // error here and then report success upstream.
+    const opts = { actor: user, override: institutionOverride, institutionId, trainingYearId: effectiveYearId || null, sectionId: sectionId || null }
+    if (format === 'csv') exportBmiCsv(db, lang, opts)
+    if (format === 'xlsx') await exportBmiXlsx(db, lang, opts)
+    if (format === 'docx') await exportBmiDocx(db, lang, opts)
+    if (format === 'pdf') await exportBmiPdf(db, lang, opts)
   }
 
   return (
@@ -554,20 +553,6 @@ function IndividualTestComparison() {
         </Card>
       )}
     </>
-  )
-}
-
-function ComingSoon({ title, body, icon: Icon }) {
-  const { t } = useApp()
-  return (
-    <Card>
-      <div className="empty" style={{ padding: '32px 12px' }}>
-        <Icon size={28} />
-        <p><strong>{title}</strong></p>
-        <p className="muted small" style={{ maxWidth: 560 }}>{body}</p>
-        <Badge tone="info">{t('analysis.comingSoon')}</Badge>
-      </div>
-    </Card>
   )
 }
 

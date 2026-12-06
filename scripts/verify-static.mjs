@@ -71,7 +71,7 @@ check('invitations: a retry after a committed acceptance returns the same instit
 check('invitations: database activates membership immediately without email-confirmation prerequisite', invitationSql.includes("'active'") && invitationSql.includes("set_config('app.invitation_acceptance', 'on', true)") && invitationSql.includes('validate_membership_transition') && !/email_confirmed_at\s+is\s+null/i.test(invitationSql) && !/status\s*=\s*'pending'/i.test(invitationSql))
 check('invitations: accepted local memberships are active and route to the dashboard', read('src/lib/db.js').includes("membershipStatus: 'active'") && context.includes("navigate(result.user?.membershipStatus === 'active' ? 'dashboard' : 'awaiting-approval')"))
 check('invitations: no old email-confirmation error is shown to invitees', !read('src/pages/LoginPage.jsx').includes('email_confirmation_required') && read('src/lib/i18n.js').includes('auth.invitationSessionRequired'))
-check('invitations: owner UI has no approval queue for newly accepted invitations', !read('src/pages/PlatformInvitationsPage.jsx').includes('pendingMembersForActor') && !read('src/pages/SettingsPage.jsx').includes('canReviewMembers'))
+check('invitations: legacy pending approvals are explicit; new invitations need no approval queue', read('src/pages/PlatformInvitationsPage.jsx').includes('pendingMembersForActor') && read('src/pages/PlatformInvitationsPage.jsx').includes('invitations.approve') && !read('src/pages/SettingsPage.jsx').includes('canReviewMembers'))
 
 // Training year cleanup and institutional program separation
 const programs = read('src/pages/ProgramsPage.jsx')

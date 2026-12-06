@@ -432,7 +432,14 @@ if (snapshot) {
       return result === undefined ? { ok: true } : result
     } catch (error) {
       console.error('Persistence failed:', error)
-      return remoteError(error, 'storage')
+      // Cross-table persistence is a compensated saga, not one DB transaction:
+      // the adapter rolls back completed domains best-effort and flags any
+      // irreversible remainder. Reload the authoritative snapshot either way
+      // so the UI never keeps showing the un-persisted draft as truth.
+      if (isSupabaseMode()) {
+        try { await refresh() } catch { /* refresh() already records the load error */ }
+      }
+      return remoteError(error, error?.partial ? 'storage_partial' : 'storage')
     }
   }, [db, user])
 

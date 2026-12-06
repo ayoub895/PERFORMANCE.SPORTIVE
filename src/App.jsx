@@ -45,6 +45,7 @@ import {
 
 import LoginPage from './pages/LoginPage.jsx'
 import AwaitingApprovalPage from './pages/AwaitingApprovalPage.jsx'
+import NotFoundPage from './pages/NotFoundPage.jsx'
 
 // Route-level code splitting keeps the initial login shell small. Every page is
 // still permission-gated by the same domain checks; lazy loading only changes
@@ -194,6 +195,9 @@ export default function App() {
   const Page = safePage === 'dashboard' && user.role === 'platform_owner'
     ? PlatformOwnerDashboard
     : (PAGES[safePage] || DashboardPage)
+  // A genuinely unknown route must not silently open the dashboard.
+  const isUnknownPage = route.page !== 'dashboard'
+    && !Object.prototype.hasOwnProperty.call(PAGES, route.page)
   const visibleNavGroups = NAV_GROUPS
     .map(group => ({ ...group, items: group.items.filter(item => !item.visible || item.visible(user, scope)) }))
     .filter(group => group.items.length > 0)
@@ -300,9 +304,11 @@ export default function App() {
         </header>
 
         <main className="content">
-          <Suspense fallback={<div className="page"><Spinner label={t('common.loading')} /></div>}>
-            <Page />
-          </Suspense>
+          {isUnknownPage ? <NotFoundPage /> : (
+            <Suspense fallback={<div className="page"><Spinner label={t('common.loading')} /></div>}>
+              <Page />
+            </Suspense>
+          )}
         </main>
 
         <footer className="app-footer">

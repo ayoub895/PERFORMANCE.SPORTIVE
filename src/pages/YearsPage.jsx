@@ -24,7 +24,6 @@ import {
 } from '../lib/db.js'
 import {
   isMembershipActive,
-  isPlatformOwner,
   normalizeRole
 } from '../lib/permissions.js'
 import {
@@ -104,10 +103,11 @@ export default function YearsPage() {
   const [lastResult, setLastResult] = useState(null)
   const editable = canDo('years.write')
   const canCancel = canDo('tests.cancel')
-  // Archive and permanent deletion are restricted to the Platform Owner and
-  // the institution Director. The database RPC enforces the same rule.
+  // Archive and permanent deletion are restricted to the institution Director.
+  // The Platform Owner is read-only over institutional data; the database RPC
+  // and RLS enforce the same rule.
   const isDirector = normalizeRole(user?.role) === 'director'
-  const canManageYears = isMembershipActive(user) && (isPlatformOwner(user) || isDirector)
+  const canManageYears = isMembershipActive(user) && isDirector
 
   const run = async (mutator, successKey) => {
     const result = await mutate(mutator)

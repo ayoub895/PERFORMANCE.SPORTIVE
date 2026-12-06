@@ -133,6 +133,10 @@ export function normalizeDB(db, options = {}) {
   db.results = Array.isArray(db.results) ? db.results : []
   db.invitations = Array.isArray(db.invitations) ? db.invitations : []
   db.coachNotebook = Array.isArray(db.coachNotebook) ? db.coachNotebook : []
+  db.conversations = Array.isArray(db.conversations) ? db.conversations : []
+  db.messages = Array.isArray(db.messages) ? db.messages : []
+  db.conversationHides = Array.isArray(db.conversationHides) ? db.conversationHides : []
+  db.messageHides = Array.isArray(db.messageHides) ? db.messageHides : []
   db.resultStatusHistory = Array.isArray(db.resultStatusHistory) ? db.resultStatusHistory : []
   db.programHistoryArchives = Array.isArray(db.programHistoryArchives) ? db.programHistoryArchives : []
   db.yearHistoryArchives = Array.isArray(db.yearHistoryArchives) ? db.yearHistoryArchives : []
@@ -834,6 +838,9 @@ export async function invitationForToken(db, token) {
  */
 export async function acceptInvitation(db, token, data = {}) {
   if (!token) return { ok: false, error: 'token' }
+  // The recipient must choose a password. Never fall back to a known default:
+  // token possession alone must not create an account with a predictable secret.
+  if (!data.password || String(data.password).length < 6) return { ok: false, error: 'password_weak' }
   const hash = await sha256Hex(String(token))
   const invitation = (db.invitations || []).find(item => item.tokenHash && item.tokenHash === hash)
   if (!invitation) return { ok: false, error: 'token' }
@@ -857,7 +864,7 @@ export async function acceptInvitation(db, token, data = {}) {
     membershipStatus: 'active',
     invitationId: invitation.id,
     salt,
-    passwordHash: await hashPassword(data.password || DEMO_PASSWORD, salt),
+    passwordHash: await hashPassword(data.password, salt),
     createdAt: nowISO()
   }
   const previousState = invitation.status
@@ -1205,10 +1212,13 @@ export function platformAuditFor(db, institutionId = null) {
 // Selectors
 // ---------------------------------------------------------------------------
 
-export function listStudents(db, institutionId, { includeArchived = false } = {}) {
-  return (db.students || []).filter(
-    s => s.institutionId === institutionId && (includeArchived || s.status !== 'archived')
-  )
+export function listStudents(db, institutionId, { includeArchived = false, sectionId = null, status = null } = {}) {
+  return (db.students || []).filter(s => {
+    if (s.institutionId !== institutionId) return false
+    if (sectionId && s.sectionId !== sectionId) return false
+    if (status && status !== 'all') return s.status === status
+    return includeArchived || s.status !== 'archived'
+  })
 }
 
 export function studentById(db, id, actor = null, override = null) {
@@ -1539,7 +1549,9 @@ export function updateStudent(db, actor, studentId, data) {
 }
 
 export function archiveStudent(db, actor, studentId) {
-  if (!(isPlatformOwner(actor) || can(actor, 'students.delete'))) return { ok: false, error: 'forbidden' }
+  // The Platform Owner is read-only over institutional data. Archiving remains
+  // a Director/Admin operation guarded by students.delete.
+  if (!can(actor, 'students.delete')) return { ok: false, error: 'forbidden' }
   const student = studentById(db, studentId)
   if (!student || !canAccessInstitution(actor, student.institutionId)) return { ok: false, error: 'notfound' }
   const oldValue = { ...student }
@@ -1549,7 +1561,7 @@ export function archiveStudent(db, actor, studentId) {
 }
 
 export function restoreStudent(db, actor, studentId) {
-  if (!(isPlatformOwner(actor) || can(actor, 'students.delete'))) return { ok: false, error: 'forbidden' }
+  if (!can(actor, 'students.delete')) return { ok: false, error: 'forbidden' }
   const student = studentById(db, studentId)
   if (!student || !canAccessInstitution(actor, student.institutionId)) return { ok: false, error: 'notfound' }
   if (student.status !== 'archived') return { ok: false, error: 'not_archived' }
@@ -1569,7 +1581,9 @@ export function restoreStudent(db, actor, studentId) {
 }
 
 export function permanentlyDeleteStudent(db, actor, studentId, options = {}) {
-  if (!isPlatformOwner(actor)) return { ok: false, error: 'forbidden' }
+  // Kept for explicit institutional cleanup callers only. The Platform Owner
+  // is read-only and can never permanently delete institutional data.
+  if (isPlatformOwner(actor) || !can(actor, 'students.delete')) return { ok: false, error: 'forbidden' }
   if (options.confirmation !== 'PERMANENT_DELETE') return { ok: false, error: 'confirmation' }
   const student = studentById(db, studentId)
   if (!student || !canAccessInstitution(actor, student.institutionId)) return { ok: false, error: 'notfound' }
@@ -2529,7 +2543,7 @@ export const ABSENCE_REASONS = ['permission', 'duty', 'maladie', 'exempt']
 export const LEGACY_ABSENCE_REASONS = ['ordinary']
 export const ALL_ABSENCE_REASONS = [...ABSENCE_REASONS, ...LEGACY_ABSENCE_REASONS]
 
-export function saveAttendance(db, actor, { date, sectionId, records, trainingYearId = null }) {
+export function saveAttendance(db, actor, { date, sectionId, records, trainingYearId = null, sessionId = null }) {
   if (!can(actor, 'attendance.write')) return { ok: false, error: 'forbidden' }
   if (!date || !Array.isArray(records)) return { ok: false, error: 'required' }
   const institutionId = assertInstitutionAccess(actor)
@@ -2539,6 +2553,23 @@ export function saveAttendance(db, actor, { date, sectionId, records, trainingYe
   const resolvedYear = resolveTrainingYearId(db, institutionId, trainingYearId)
   if (!resolvedYear.ok) return { ok: false, error: resolvedYear.error }
   const yearId = resolvedYear.yearId
+  // Optional explicit session link. The attendance row stays keyed by
+  // student+date+year (one record per student per day), so linking a session
+  // never creates a duplicate/conflicting record — it only enriches it.
+  let linkedSession = null
+  if (sessionId) {
+    linkedSession = (db.sessions || []).find(item => item.id === sessionId) || null
+    if (!linkedSession
+      || linkedSession.institutionId !== institutionId
+      || linkedSession.sectionId !== sectionId
+      || linkedSession.date !== date
+      || (linkedSession.trainingYearId && linkedSession.trainingYearId !== yearId)) {
+      return { ok: false, error: 'session_scope' }
+    }
+    if (normalizeRole(actor.role) === 'coach' && linkedSession.coachId !== actor.id) {
+      return { ok: false, error: 'session_scope' }
+    }
+  }
 
   // Validate the whole batch before writing anything. A late row without a
   // positive whole number of minutes must never be silently converted to 0 or
@@ -2546,7 +2577,11 @@ export function saveAttendance(db, actor, { date, sectionId, records, trainingYe
   const prepared = []
   for (const rec of records) {
     const student = studentById(db, rec.studentId, actor)
-    if (!student || student.institutionId !== institutionId || student.sectionId !== sectionId) continue
+    // Never skip a row silently: a mismatched/out-of-scope student aborts the
+    // whole batch before any write, with the offending id in the result.
+    if (!student || student.institutionId !== institutionId || student.sectionId !== sectionId) {
+      return { ok: false, error: 'student_scope', studentId: rec.studentId || null }
+    }
     if (!['present', 'absent', 'late'].includes(rec.status)) return { ok: false, error: 'status' }
 
     const existing = db.attendance.find(
@@ -2576,11 +2611,14 @@ export function saveAttendance(db, actor, { date, sectionId, records, trainingYe
       minutesLate = value
     }
 
-    // The attendance table exposes a free-text note column. Keep it bounded
-    // and trim surrounding whitespace, but never drop a note the coach typed.
-    const note = typeof rec.note === 'string' ? rec.note.trim().slice(0, 2000) : ''
+    // Notes are bounded at 2000 characters. Reject (do not silently truncate)
+    // an over-long note so the coach learns the exact failing row.
+    if (typeof rec.note === 'string' && rec.note.trim().length > 2000) {
+      return { ok: false, error: 'note_too_long', studentId: student.id }
+    }
+    const note = typeof rec.note === 'string' ? rec.note.trim() : ''
 
-    prepared.push({ student, status: rec.status, absenceReason, minutesLate, note, existing })
+    prepared.push({ student, status: rec.status, absenceReason, minutesLate, note, existing, sessionId: linkedSession?.id || existing?.sessionId || null })
   }
 
   let saved = 0
@@ -2594,6 +2632,7 @@ export function saveAttendance(db, actor, { date, sectionId, records, trainingYe
       minutesLate: entry.minutesLate,
       note: entry.note,
       sectionId,
+      sessionId: entry.sessionId,
       trainingYearId: yearId,
       recordedBy: actor.id,
       coachName: actor.name,
@@ -2618,9 +2657,25 @@ export function saveAttendance(db, actor, { date, sectionId, records, trainingYe
     action: 'attendance_save',
     entity: 'attendance',
     entityId: sectionId,
-    newValue: { date, sectionId, trainingYearId: yearId, saved }
+    newValue: { date, sectionId, sessionId: linkedSession?.id || null, trainingYearId: yearId, saved }
   })
   return { ok: true, saved }
+}
+
+export function deleteAttendance(db, actor, attendanceId) {
+  if (!can(actor, 'attendance.write')) return { ok: false, error: 'forbidden' }
+  const record = (db.attendance || []).find(item => item.id === attendanceId)
+  if (!record || record.institutionId !== actor.institutionId) return { ok: false, error: 'notfound' }
+  db.attendance = (db.attendance || []).filter(item => item.id !== attendanceId)
+  pushAudit(db, actor, {
+    institutionId: record.institutionId,
+    action: 'delete',
+    entity: 'attendance',
+    entityId: attendanceId,
+    oldValue: record,
+    newValue: null
+  })
+  return { ok: true }
 }
 
 export function markRehabHandled(db, actor, studentId, triggeredAt) {
@@ -2636,6 +2691,29 @@ export function markRehabHandled(db, actor, studentId, triggeredAt) {
   return { ok: true }
 }
 
+function sessionDuration(start, end) {
+  const toMinutes = value => {
+    const [h, m] = String(value).split(':').map(Number)
+    return h * 60 + (m || 0)
+  }
+  if (!start || !end) return null
+  const duration = toMinutes(end) - toMinutes(start)
+  return Number.isFinite(duration) ? duration : null
+}
+
+/**
+ * A coach may only manage sessions they created (coach_id = own user id).
+ * Director/Admin manage every session inside their own institution. The
+ * Platform Owner has no sessions.write permission and therefore fails closed.
+ */
+export function canManageSession(actor, session) {
+  if (!actor || !session || !can(actor, 'sessions.write')) return false
+  if (session.institutionId !== actor.institutionId) return false
+  const role = normalizeRole(actor.role)
+  if (role === 'coach') return session.coachId === actor.id
+  return role === 'director' || role === 'admin'
+}
+
 export function addSession(db, actor, data) {
   if (!can(actor, 'sessions.write')) return { ok: false, error: 'forbidden' }
   const section = sectionById(db, data.sectionId)
@@ -2643,12 +2721,14 @@ export function addSession(db, actor, data) {
   if (!data.date || !data.start || !data.end) return { ok: false, error: 'required' }
   const resolvedYear = resolveTrainingYearId(db, actor.institutionId, data.trainingYearId)
   if (!resolvedYear.ok) return { ok: false, error: resolvedYear.error }
-  const toMinutes = t => {
-    const [h, m] = String(t).split(':').map(Number)
-    return h * 60 + (m || 0)
-  }
-  const durationMin = toMinutes(data.end) - toMinutes(data.start)
+  const durationMin = sessionDuration(data.start, data.end)
   if (!Number.isFinite(durationMin) || durationMin <= 0) return { ok: false, error: 'time' }
+  const topic = String(data.topic || '').trim()
+  const trainingType = String(data.trainingType || '').trim()
+  const note = String(data.note || '').trim()
+  if (topic.length > 500 || trainingType.length > 500) return { ok: false, error: 'field_too_long' }
+  if (note.length > 2000) return { ok: false, error: 'note_too_long' }
+  const createdAt = nowISO()
   const session = {
     id: uid('session'),
     institutionId: actor.institutionId,
@@ -2660,11 +2740,81 @@ export function addSession(db, actor, data) {
     start: data.start,
     end: data.end,
     durationMin,
-    createdAt: nowISO()
+    topic,
+    trainingType,
+    note,
+    createdAt,
+    updatedAt: createdAt
   }
   db.sessions.push(session)
   pushAudit(db, actor, { institutionId: actor.institutionId, action: 'create', entity: 'session', entityId: session.id, newValue: session })
   return { ok: true, session }
+}
+
+export function updateSession(db, actor, sessionId, data = {}) {
+  if (!can(actor, 'sessions.write')) return { ok: false, error: 'forbidden' }
+  const session = (db.sessions || []).find(item => item.id === sessionId)
+  if (!session || session.institutionId !== actor.institutionId) return { ok: false, error: 'notfound' }
+  if (!canManageSession(actor, session)) return { ok: false, error: 'forbidden' }
+  const section = sectionById(db, data.sectionId || session.sectionId)
+  if (!section || section.institutionId !== session.institutionId) return { ok: false, error: 'section' }
+  const date = data.date || session.date
+  const start = data.start || session.start
+  const end = data.end || session.end
+  if (!date || !start || !end) return { ok: false, error: 'required' }
+  const resolvedYear = resolveTrainingYearId(
+    db, session.institutionId, data.trainingYearId || session.trainingYearId
+  )
+  if (!resolvedYear.ok) return { ok: false, error: resolvedYear.error }
+  const durationMin = sessionDuration(start, end)
+  if (!Number.isFinite(durationMin) || durationMin <= 0) return { ok: false, error: 'time' }
+  const topic = data.topic === undefined ? (session.topic || '') : String(data.topic || '').trim()
+  const trainingType = data.trainingType === undefined ? (session.trainingType || '') : String(data.trainingType || '').trim()
+  const note = data.note === undefined ? (session.note || '') : String(data.note || '').trim()
+  if (topic.length > 500 || trainingType.length > 500) return { ok: false, error: 'field_too_long' }
+  if (note.length > 2000) return { ok: false, error: 'note_too_long' }
+
+  // Ownership fields are immutable. Editing a session can never transfer it
+  // to another coach or another institution.
+  const oldValue = { ...session }
+  Object.assign(session, {
+    trainingYearId: resolvedYear.yearId,
+    sectionId: section.id,
+    date,
+    start,
+    end,
+    durationMin,
+    topic,
+    trainingType,
+    note,
+    updatedAt: nowISO()
+  })
+  pushAudit(db, actor, {
+    institutionId: session.institutionId,
+    action: 'update',
+    entity: 'session',
+    entityId: session.id,
+    oldValue,
+    newValue: { ...session }
+  })
+  return { ok: true, session }
+}
+
+export function deleteSession(db, actor, sessionId) {
+  if (!can(actor, 'sessions.write')) return { ok: false, error: 'forbidden' }
+  const session = (db.sessions || []).find(item => item.id === sessionId)
+  if (!session || session.institutionId !== actor.institutionId) return { ok: false, error: 'notfound' }
+  if (!canManageSession(actor, session)) return { ok: false, error: 'forbidden' }
+  db.sessions = (db.sessions || []).filter(item => item.id !== sessionId)
+  pushAudit(db, actor, {
+    institutionId: session.institutionId,
+    action: 'delete',
+    entity: 'session',
+    entityId: sessionId,
+    oldValue: session,
+    newValue: null
+  })
+  return { ok: true }
 }
 
 // ---------------------------------------------------------------------------
@@ -2750,14 +2900,51 @@ export function addMeasurement(db, actor, data) {
 // Conversations (strict institution isolation)
 // ---------------------------------------------------------------------------
 
+function conversationHiddenFor(db, userId, conversationId) {
+  return (db.conversationHides || []).some(item =>
+    item.userId === userId && item.conversationId === conversationId
+  )
+}
+
+function messageHiddenFor(db, userId, messageId) {
+  return (db.messageHides || []).some(item =>
+    item.userId === userId && item.messageId === messageId
+  )
+}
+
+function eligibleConversationMember(user, institutionId) {
+  const sameInstitution = user && (
+    user.institutionId === institutionId
+    || user.conversationInstitutionId === institutionId
+    || (Array.isArray(user.institutionAccess) && user.institutionAccess.includes(institutionId))
+  )
+  if (!user || !sameInstitution) return false
+  const role = normalizeRole(user.role)
+  if (!['director', 'admin', 'coach'].includes(role)) return false
+  if (!isMembershipActive(user)) return false
+  if (['suspended', 'deleted'].includes(user.accountStatus)) return false
+  return true
+}
+
+export function conversationMembers(db, conversation) {
+  return (conversation?.participantIds || [])
+    .map(id => (db.users || []).find(user => user.id === id))
+    .filter(Boolean)
+}
+
+function conversationActivityAt(db, conversation) {
+  const last = lastMessageAt(db, conversation.id)
+  const updated = conversation?.updatedAt || ''
+  return String(last) > String(updated) ? last : updated
+}
+
 export function conversationsFor(db, user) {
   return (db.conversations || [])
-    .filter(c => c.institutionId === user.institutionId && c.participantIds.includes(user.id))
-    .sort((a, b) => {
-      const lastA = lastMessageAt(db, a.id)
-      const lastB = lastMessageAt(db, b.id)
-      return String(lastB).localeCompare(String(lastA))
-    })
+    .filter(c => c.institutionId === user.institutionId
+      && Array.isArray(c.participantIds)
+      && c.participantIds.includes(user.id)
+      && !conversationHiddenFor(db, user.id, c.id))
+    .sort((a, b) => String(conversationActivityAt(db, b)).localeCompare(String(conversationActivityAt(db, a))))
 }
 
 export function lastMessageAt(db, conversationId) {
@@ -2771,7 +2958,9 @@ export function messagesFor(db, user, conversationId) {
   )
   if (!conversation) return []
   return (db.messages || [])
-    .filter(m => m.conversationId === conversationId && m.institutionId === user.institutionId)
+    .filter(m => m.conversationId === conversationId
+      && m.institutionId === user.institutionId
+      && !messageHiddenFor(db, user.id, m.id))
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
 }
 
@@ -2779,34 +2968,89 @@ export function unreadCount(db, user, conversationId) {
   return messagesFor(db, user, conversationId).filter(m => !(m.readBy || []).includes(user.id)).length
 }
 
-export function createConversation(db, actor, { title, participantIds }) {
+export function createConversation(db, actor, { title, participantIds, type = null } = {}) {
   if (!can(actor, 'conversations.write')) return { ok: false, error: 'forbidden' }
   const unique = Array.from(new Set([actor.id, ...(participantIds || [])]))
-  const members = unique.map(id => db.users.find(u => u.id === id)).filter(Boolean)
-  if (members.length < 2) return { ok: false, error: 'participants' }
-  if (members.some(u => u.institutionId !== actor.institutionId)) return { ok: false, error: 'forbidden' }
-  if (!title || !String(title).trim()) return { ok: false, error: 'required' }
+  if (unique.length < 2) return { ok: false, error: 'participants' }
+  const members = unique.map(id => (db.users || []).find(user => user.id === id))
+  if (members.some(member => !member)) return { ok: false, error: 'participants' }
+  if (members.some(member => !eligibleConversationMember(member, actor.institutionId))) {
+    return { ok: false, error: 'forbidden' }
+  }
+  const conversationType = type === 'group' || type === 'direct'
+    ? type
+    : (unique.length === 2 ? 'direct' : 'group')
+  if (conversationType === 'direct' && unique.length !== 2) return { ok: false, error: 'participants' }
+  if (conversationType === 'group' && unique.length < 3) return { ok: false, error: 'participants' }
+  const other = members.find(member => member.id !== actor.id)
+  const cleanTitle = String(title || '').trim()
+  if (conversationType === 'group' && !cleanTitle) return { ok: false, error: 'required' }
   const conversation = {
     id: uid('conv'),
     institutionId: actor.institutionId,
-    title: String(title).trim(),
+    title: cleanTitle || other?.name || 'Conversation',
+    type: conversationType,
     participantIds: unique,
     createdBy: actor.id,
-    createdAt: nowISO()
+    createdAt: nowISO(),
+    updatedAt: nowISO()
   }
   db.conversations.push(conversation)
-  pushAudit(db, actor, { institutionId: actor.institutionId, action: 'create', entity: 'conversation', entityId: conversation.id, newValue: { title: conversation.title, participants: unique } })
+  // Creating a conversation that had been hidden for the actor brings it back
+  // for that user only; other participants are unaffected.
+  db.conversationHides = (db.conversationHides || []).filter(item =>
+    !(item.conversationId === conversation.id && item.userId === actor.id)
+  )
+  pushAudit(db, actor, {
+    institutionId: actor.institutionId,
+    action: 'create',
+    entity: 'conversation',
+    entityId: conversation.id,
+    newValue: { title: conversation.title, type: conversationType, participants: unique }
+  })
   return { ok: true, conversation }
 }
 
-export function sendMessage(db, actor, conversationId, body) {
+export const MESSAGE_ATTACHMENT_KINDS = Object.freeze(['image', 'video', 'audio'])
+export const MESSAGE_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024
+
+function normalizeMessageAttachment(attachment) {
+  if (!attachment) return { ok: true, attachment: null }
+  const kind = attachment.kind
+  const mimeType = String(attachment.mimeType || '').trim().toLowerCase()
+  const fileName = String(attachment.fileName || '').trim()
+  const size = Number(attachment.size) || 0
+  const storagePath = attachment.storagePath || null
+  const dataUrl = typeof attachment.dataUrl === 'string' && attachment.dataUrl.startsWith('data:') ? attachment.dataUrl : null
+  if (!MESSAGE_ATTACHMENT_KINDS.includes(kind)) return { ok: false }
+  if (!mimeType.startsWith(`${kind}/`) && !(kind === 'audio' && mimeType.startsWith('audio/'))) return { ok: false }
+  if (!fileName || size <= 0 || size > MESSAGE_ATTACHMENT_MAX_BYTES) return { ok: false }
+  if (!storagePath && !dataUrl) return { ok: false }
+  return {
+    ok: true,
+    attachment: {
+      kind,
+      storagePath,
+      fileName,
+      mimeType,
+      size,
+      ...(dataUrl ? { dataUrl } : {})
+    }
+  }
+}
+
+export function sendMessage(db, actor, conversationId, body, attachment = null) {
   if (!can(actor, 'conversations.write')) return { ok: false, error: 'forbidden' }
   const conversation = db.conversations.find(
     c => c.id === conversationId && c.institutionId === actor.institutionId && c.participantIds.includes(actor.id)
   )
   if (!conversation) return { ok: false, error: 'forbidden' }
   const text = String(body || '').trim()
-  if (!text) return { ok: false, error: 'required' }
+  const normalized = normalizeMessageAttachment(attachment)
+  if (!normalized.ok) return { ok: false, error: 'attachment' }
+  if (!text && !normalized.attachment) return { ok: false, error: 'required' }
+  const createdAt = nowISO()
+  const att = normalized.attachment
   const message = {
     id: uid('msg'),
     conversationId,
@@ -2814,10 +3058,21 @@ export function sendMessage(db, actor, conversationId, body) {
     senderId: actor.id,
     senderName: actor.name,
     body: text,
-    createdAt: nowISO(),
+    ...(att ? {
+      attachmentKind: att.kind,
+      attachmentPath: att.storagePath || null,
+      attachmentName: att.fileName,
+      attachmentMimeType: att.mimeType,
+      attachmentSize: att.size,
+      ...(att.dataUrl ? { attachmentDataUrl: att.dataUrl } : {})
+    } : {}),
+    createdAt,
+    editedAt: null,
     readBy: [actor.id]
   }
   db.messages.push(message)
+  // conversation.updated_at is maintained by the database trigger on message
+  // insert; the client never needs UPDATE on the conversations row.
   pushAudit(db, actor, {
     institutionId: conversation.institutionId,
     action: 'send_message',
@@ -2827,6 +3082,104 @@ export function sendMessage(db, actor, conversationId, body) {
     newValue: { messageId: message.id, createdAt: message.createdAt }
   })
   return { ok: true, message }
+}
+
+/**
+ * Editing is intentionally restricted to the original sender and to the
+ * message body. Sender, timestamp, conversation and read receipts cannot be
+ * rewritten. The edited_at marker is persisted so every participant sees the
+ * "edited" status.
+ */
+export function editMessage(db, actor, messageId, body) {
+  if (!can(actor, 'conversations.write')) return { ok: false, error: 'forbidden' }
+  const message = (db.messages || []).find(item => item.id === messageId)
+  if (!message || message.institutionId !== actor.institutionId) return { ok: false, error: 'notfound' }
+  const conversation = (db.conversations || []).find(item =>
+    item.id === message.conversationId
+    && item.institutionId === actor.institutionId
+    && item.participantIds.includes(actor.id)
+  )
+  if (!conversation) return { ok: false, error: 'forbidden' }
+  if (message.senderId !== actor.id) return { ok: false, error: 'forbidden' }
+  const text = String(body || '').trim()
+  if (!text) return { ok: false, error: 'required' }
+  if (text === message.body) return { ok: true, message, unchanged: true }
+  const previousBody = message.body
+  message.body = text
+  message.editedAt = nowISO()
+  // An edit is conversation activity: bump updatedAt so the conversation
+  // re-sorts to the top. In Supabase mode the DB trigger maintains the same
+  // column; the adapter excludes it from client updates (see changedPairs).
+  conversation.updatedAt = message.editedAt
+  pushAudit(db, actor, {
+    institutionId: message.institutionId,
+    action: 'edit_message',
+    entity: 'message',
+    entityId: message.id,
+    // Never persist private message text in the audit trail.
+    oldValue: { length: previousBody.length },
+    newValue: { length: text.length, editedAt: message.editedAt }
+  })
+  return { ok: true, message }
+}
+
+/** Delete-for-me only: the row stays intact for every other participant. */
+export function deleteMessageForUser(db, user, messageId) {
+  const message = (db.messages || []).find(item => item.id === messageId)
+  if (!message || message.institutionId !== user.institutionId) return { ok: false, error: 'notfound' }
+  const conversation = (db.conversations || []).find(item =>
+    item.id === message.conversationId
+    && item.institutionId === user.institutionId
+    && item.participantIds.includes(user.id)
+  )
+  if (!conversation) return { ok: false, error: 'forbidden' }
+  db.messageHides = Array.isArray(db.messageHides) ? db.messageHides : []
+  if (!messageHiddenFor(db, user.id, messageId)) {
+    db.messageHides.push({
+      id: uid('msghide'),
+      messageId,
+      conversationId: message.conversationId,
+      institutionId: message.institutionId,
+      userId: user.id,
+      hiddenAt: nowISO()
+    })
+  }
+  pushAudit(db, user, {
+    institutionId: message.institutionId,
+    action: 'hide_message_for_me',
+    entity: 'message',
+    entityId: messageId,
+    newValue: { userId: user.id }
+  })
+  return { ok: true }
+}
+
+/** Delete-for-me only: other participants keep the conversation untouched. */
+export function deleteConversationForUser(db, user, conversationId) {
+  const conversation = (db.conversations || []).find(item =>
+    item.id === conversationId
+    && item.institutionId === user.institutionId
+    && item.participantIds.includes(user.id)
+  )
+  if (!conversation) return { ok: false, error: 'notfound' }
+  db.conversationHides = Array.isArray(db.conversationHides) ? db.conversationHides : []
+  if (!conversationHiddenFor(db, user.id, conversationId)) {
+    db.conversationHides.push({
+      id: uid('convhide'),
+      conversationId,
+      institutionId: conversation.institutionId,
+      userId: user.id,
+      hiddenAt: nowISO()
+    })
+  }
+  pushAudit(db, user, {
+    institutionId: conversation.institutionId,
+    action: 'hide_conversation_for_me',
+    entity: 'conversation',
+    entityId: conversationId,
+    newValue: { userId: user.id }
+  })
+  return { ok: true }
 }
 
 export function markConversationRead(db, user, conversationId) {
@@ -3062,14 +3415,35 @@ export async function createUser(db, actor, data) {
 
 export function usersForInstitution(db, institutionId) {
   if (!institutionId) return []
+  const participantIds = new Set(
+    (db.conversations || [])
+      .filter(conversation => conversation.institutionId === institutionId)
+      .flatMap(conversation => conversation.participantIds || [])
+  )
   return (db.users || []).filter(u => {
-    if (u.institutionId === institutionId) return true
+    if (u.institutionId === institutionId || u.conversationInstitutionId === institutionId) return true
     // Include institution-role users explicitly granted access to this
     // institution in snapshot data, but never treat the Platform Owner as an
     // institution member.
     if (normalizeRole(u.role) === 'platform_owner') return false
-    return Array.isArray(u.institutionAccess) && u.institutionAccess.includes(institutionId)
+    if (Array.isArray(u.institutionAccess) && u.institutionAccess.includes(institutionId)) return true
+    // Fallback for snapshots where a peer's membership row is not visible to
+    // this caller (coach without users.write): an existing participant of an
+    // institution conversation is a known member of that institution. The
+    // role/status checks in eligibleConversationMember still apply.
+    return participantIds.has(u.id)
   })
+}
+
+/**
+ * Conversation participant pickers may only offer active institution members.
+ * Pending/rejected/suspended/deleted accounts and the read-only Platform Owner
+ * are never valid conversation participants.
+ */
+export function activeUsersForInstitution(db, institutionId) {
+  return usersForInstitution(db, institutionId).filter(u =>
+    eligibleConversationMember(u, institutionId)
+  )
 }
 
 const INSTITUTION_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp']
@@ -3150,8 +3524,9 @@ export function createInstitution(db, actor, data = {}) {
 
 /** Institution logo is institution-scoped and separate from the global app icon. */
 export function setInstitutionLogo(db, actor, institutionId, fileData) {
-  const allowed = can(actor, 'institutions.write') || can(actor, 'platform.institutions.write')
-  if (!allowed) return { ok: false, error: 'forbidden' }
+  // Logo management is an institutional write. Platform Owner visibility does
+  // not grant platform.institutions.write over another institution's identity.
+  if (!can(actor, 'institutions.write')) return { ok: false, error: 'forbidden' }
   const scopedId = assertInstitutionAccess(actor, institutionId)
   if (!scopedId) return { ok: false, error: 'forbidden' }
   const institution = institutionById(db, scopedId)
@@ -3213,8 +3588,10 @@ function canManageYear(actor, institutionId, override = null) {
   if (!actor || !institutionId) return false
   if (!isMembershipActive(actor)) return false
   if (!canAccessInstitution(actor, institutionId, override)) return false
+  // Platform Owner access is intentionally read-only: even with a selected
+  // institution it cannot archive or delete training years.
   const role = normalizeRole(actor.role)
-  return role === 'director' || isPlatformOwner(actor)
+  return role === 'director' && !isPlatformOwner(actor)
 }
 
 const YEAR_AUDIT_ENTITIES = new Set([

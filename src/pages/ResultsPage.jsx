@@ -73,8 +73,14 @@ export default function ResultsPage() {
   }
 
   const changeStatus = async (result, status) => {
-    const reason = window.prompt(t('results.statusReason')) || ''
-    const res = await mutate((draft, actor) => setResultStatus(draft, actor, result.id, status, reason))
+    const reason = window.prompt(t('results.statusReason'))
+    // Cancel (null) aborts entirely: no mutation, no empty reason, no write.
+    if (reason === null) return
+    if (!reason.trim()) {
+      toast(t('errors.requiredFields'), 'error')
+      return
+    }
+    const res = await mutate((draft, actor) => setResultStatus(draft, actor, result.id, status, reason.trim()))
     if (res.ok) toast(t('common.saved'))
     else toast(t('errors.forbidden'), 'error')
   }

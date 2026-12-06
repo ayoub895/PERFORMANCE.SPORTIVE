@@ -311,7 +311,7 @@ export function GroupedBarChart({
   )
 }
 
-export function Donut({ segments = [], size = 150, emptyLabel = '—' }) {
+export function Donut({ segments = [], size = 150, emptyLabel = '—', totalLabel = '' }) {
   const total = segments.reduce((sum, s) => sum + (Number(s.value) || 0), 0)
   if (total <= 0) return <div className="chart-empty">{emptyLabel}</div>
   const radius = 52
@@ -343,7 +343,7 @@ export function Donut({ segments = [], size = 150, emptyLabel = '—' }) {
           return el
         })}
         <text x="70" y="66" textAnchor="middle" className="donut-total">{total}</text>
-        <text x="70" y="84" textAnchor="middle" className="donut-sub">total</text>
+        {totalLabel ? <text x="70" y="84" textAnchor="middle" className="donut-sub">{totalLabel}</text> : null}
       </svg>
       <div className="legend column">
         {segments.map((segment, index) => (

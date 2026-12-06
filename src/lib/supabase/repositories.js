@@ -238,6 +238,9 @@ export function createRepositories(client) {
     async expireInvitations() {
       return unwrap(await client.schema('app').rpc('expire_invitations'))
     },
+    async conversationMembers() {
+      return unwrap(await client.schema('app').rpc('conversation_members')) || []
+    },
     async updateMyProfile(fullName, phone = null) {
       return unwrap(await client.schema('app').rpc('update_my_profile', {
         p_full_name: fullName, p_phone: phone

@@ -217,8 +217,13 @@ export function buildTestAnalysis(db, institutionId, options = {}) {
     cancelled,
     definition,
     direction: sur20Direction(testKey, 'male'),
+    directionByGender: {
+      male: sur20Direction(testKey, 'male'),
+      female: sur20Direction(testKey, 'female')
+    },
     unitByGender: definition?.unitByGender || null,
     protocolDocumented: Boolean(definition?.protocol || definition?.protocolSource),
+    protocolSource: definition?.protocolSource || definition?.protocol || null,
     rows,
     summary,
     sections,

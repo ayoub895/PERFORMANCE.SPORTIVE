@@ -8,7 +8,8 @@ import {
 } from '../context/AppContext.jsx'
 import {
   institutionName,
-  invitationsForActor
+  invitationsForActor,
+  pendingMembersForActor
 } from '../lib/db.js'
 import {
   Badge,
@@ -31,6 +32,7 @@ const STATUS_TONE = {
 export default function PlatformInvitationsPage() {
   const { db, user, lang, t, toast, manageInvitation } = useApp()
   const invitations = invitationsForActor(db, user)
+  const pendingMembers = pendingMembersForActor(db, user)
   const [resendToken, setResendToken] = useState('')
   const [resendEmailSent, setResendEmailSent] = useState(false)
 
@@ -105,6 +107,43 @@ export default function PlatformInvitationsPage() {
                         <div className="row-actions">
                           {['sent', 'expired'].includes(status) ? <Button size="sm" variant="ghost" onClick={() => handleInvitation('resend', item.id)}>{t('invitations.resend')}</Button> : null}
                           {['sent', 'expired'].includes(status) ? <Button size="sm" variant="ghost" onClick={() => handleInvitation('cancel', item.id)}>{t('invitations.cancel')}</Button> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card title={t('invitations.pendingMembers')} subtitle={t('invitations.pendingMembersHelp')}>
+        {pendingMembers.length === 0 ? <Empty text={t('common.noData')} icon={Mail} /> : (
+          <div className="table-wrap">
+            <table className="data-table compact">
+              <thead>
+                <tr>
+                  <th>{t('common.name')}</th>
+                  <th>{t('common.email')}</th>
+                  <th>{t('common.role')}</th>
+                  <th>{t('invitations.institution')}</th>
+                  <th>{t('common.actions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingMembers.map(member => {
+                  const inst = (db.institutions || []).find(instItem => instItem.id === member.institutionId)
+                  return (
+                    <tr key={member.membershipId || member.id}>
+                      <td>{member.name || '—'}</td>
+                      <td><small dir="auto">{member.email || '—'}</small></td>
+                      <td>{t(`role.${member.role}`)}</td>
+                      <td>{inst ? institutionName(inst, lang) : '—'}</td>
+                      <td>
+                        <div className="row-actions">
+                          <Button size="sm" onClick={() => handleInvitation('approve', member)}>{t('invitations.approve')}</Button>
+                          <Button size="sm" variant="ghost" onClick={() => handleInvitation('reject', member)}>{t('invitations.reject')}</Button>
                         </div>
                       </td>
                     </tr>

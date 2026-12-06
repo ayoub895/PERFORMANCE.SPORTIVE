@@ -229,7 +229,7 @@ test('comprehensive year archive removes every student-linked row and permanent 
   assert.ok(db.users.some(item => item.id === 'u-director'), 'profiles are never removed by year cleanup')
 })
 
-test('year archive and permanent deletion are limited to the platform owner and the owning director', async () => {
+test('year archive and permanent deletion are limited to the owning director, never the read-only Platform Owner', async () => {
   const db = await buildSeed()
   const director = user(db, 'u-director')
   const platformOwner = user(db, 'daf76198-448d-43c9-924a-6445178d429a')
@@ -240,9 +240,13 @@ test('year archive and permanent deletion are limited to the platform owner and 
   assert.equal(archiveTrainingYear(db, director, foreignYear.id).error, 'forbidden')
   assert.equal(requestTrainingYearDeletion(db, otherDirector, closed.id).error, 'forbidden')
   assert.equal(closeTrainingYear(db, director, closed.id).ok, true)
-  assert.equal(archiveTrainingYear(db, platformOwner, closed.id).ok, true)
-  assert.equal(permanentlyDeleteTrainingYear(db, platformOwner, closed.id, { confirmation: 'PERMANENT_DELETE' }).error, 'deletion_not_requested')
-  assert.equal(requestTrainingYearDeletion(db, platformOwner, closed.id).ok, true)
+  // The Platform Owner has platform-wide read visibility only. Institutional
+  // year lifecycle actions stay with the owning Director.
+  assert.equal(archiveTrainingYear(db, platformOwner, closed.id).error, 'forbidden')
+  assert.equal(archiveTrainingYear(db, director, closed.id).ok, true)
+  assert.equal(permanentlyDeleteTrainingYear(db, platformOwner, closed.id, { confirmation: 'PERMANENT_DELETE' }).error, 'forbidden')
+  assert.equal(requestTrainingYearDeletion(db, platformOwner, closed.id).error, 'forbidden')
+  assert.equal(requestTrainingYearDeletion(db, director, closed.id).ok, true)
   assert.equal(db.trainingYears.find(item => item.id === closed.id).deletionPending, true)
 })
 

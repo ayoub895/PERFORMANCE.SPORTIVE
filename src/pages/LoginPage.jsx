@@ -96,7 +96,7 @@ export default function LoginPage() {
     setBusy(true)
     const result = isRemote
       ? await acceptInvitation(token.trim(), invitePassword, inviteEmail.trim())
-      : await acceptInvitation(token.trim(), invitePassword || DEMO_PASSWORD)
+      : await acceptInvitation(token.trim(), invitePassword)
     setBusy(false)
     if (!result.ok) {
       setInviteError(invitationErrorMessageKey(result.error))
@@ -178,14 +178,14 @@ export default function LoginPage() {
                 />
               </Field>
             ) : null}
-            <Field label={t(isRemote ? 'auth.invitationPassword' : 'common.password')} required={isRemote}>
+            <Field label={t(isRemote ? 'auth.invitationPassword' : 'common.password')} required>
               <Input
                 type="password"
                 value={invitePassword}
                 onChange={e => setInvitePassword(e.target.value)}
                 autoComplete="new-password"
-                minLength={isRemote ? 6 : undefined}
-                required={isRemote}
+                minLength={6}
+                required
               />
             </Field>
             <Button type="submit" variant="secondary" disabled={busy}>{t('auth.acceptInvitation')}</Button>

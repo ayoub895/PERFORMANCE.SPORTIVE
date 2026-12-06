@@ -33,7 +33,10 @@ const RPC_SOURCES = [
 // Exact call counts keep the whole app RPC surface visible: an accidental
 // deletion or a duplicated call fails the suite.
 const EXPECTED_RPC_COUNTS = {
-  my_context: 5,
+  // getBackendStatus (supabaseClient) + getContext (authService) +
+  // requireContext (Edge _shared/server.ts). The dead getCurrentInstitutionId /
+  // getCurrentRole compatibility helpers were removed in the master repair.
+  my_context: 3,
   // Both invitation entry points share one redemption helper, so the RPC is
   // named once in the client source and cannot be duplicated accidentally.
   accept_invitation: 1,
@@ -51,6 +54,7 @@ const EXPECTED_RPC_COUNTS = {
   approve_membership: 1,
   reject_membership: 1,
   expire_invitations: 2,
+  conversation_members: 1,
   update_my_profile: 1,
   create_institution: 1,
   platform_owner_audit: 1
@@ -122,7 +126,7 @@ test('sign-in, membership checks and JWT verification are unchanged', () => {
   const clientFile = read('src/lib/supabaseClient.js')
   assert.ok(clientFile.includes('auth.signInWithPassword'))
   assert.ok(clientFile.includes('auth.getUser'))
-  assert.ok(clientFile.includes('institution_scope_required'))
+  assert.ok(!clientFile.includes('withInstitutionScope'), 'dead scope helper must stay removed')
 
   const authFile = read('src/lib/supabase/authService.js')
   assert.ok(authFile.includes('auth.signInWithPassword'))
@@ -155,7 +159,8 @@ test('invitation acceptance uses the Auth-link session, sets password, and never
     'boot must not redeem the token before the recipient sets a password')
 
   const loginFile = read('src/pages/LoginPage.jsx')
-  assert.ok(loginFile.includes('required={isRemote}'))
+  // The recipient-chosen password is mandatory in both modes (no known default).
+  assert.ok(loginFile.includes('minLength={6}'))
   assert.ok(!loginFile.includes("t('auth.invitationEmail')} required"),
     'the invited email and session are checked before setting the recipient-chosen password')
 

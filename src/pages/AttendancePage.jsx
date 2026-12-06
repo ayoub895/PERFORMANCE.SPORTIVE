@@ -6,6 +6,7 @@ import {
   Clock3,
   Save,
   Search,
+  Trash2,
   UserCheck,
   XCircle
 } from 'lucide-react'
@@ -16,6 +17,7 @@ import {
   todayISO
 } from '../lib/calc.js'
 import {
+  deleteAttendance,
   listStudents,
   markRehabHandled,
   saveAttendance,
@@ -58,10 +60,16 @@ function isPositiveInt(value) {
 }
 
 export default function AttendancePage() {
-  const { db, institutionId, lang, t, mutate, toast, canDo, selectedYearId, setSelectedYearId } = useApp()
+  const { db, institutionId, lang, t, mutate, toast, canDo, selectedYearId, setSelectedYearId, route } = useApp()
   const sections = useMemo(
     () => (db.sections || []).filter(s => s.institutionId === institutionId),
     [db.sections, institutionId]
+  )
+  const sessions = useMemo(
+    () => (db.sessions || [])
+      .filter(session => session.institutionId === institutionId)
+      .sort((a, b) => `${b.date}${b.start}`.localeCompare(`${a.date}${a.start}`)),
+    [db.sessions, institutionId]
   )
   const trainingYears = useMemo(
     () => (db.trainingYears || [])
@@ -76,6 +84,18 @@ export default function AttendancePage() {
   const [search, setSearch] = useState('')
   const [quickCode, setQuickCode] = useState('')
   const [quickStatus, setQuickStatus] = useState('present')
+  // Optional explicit session link (one attendance record per student/day).
+  const [sessionId, setSessionId] = useState(route?.id || '')
+  const effectiveSession = sessions.find(session => session.id === sessionId) || null
+  const changeSession = nextId => {
+    setSessionId(nextId || '')
+    const found = sessions.find(session => session.id === nextId)
+    if (found) {
+      setDate(found.date)
+      setSectionId(found.sectionId || '')
+      if (found.trainingYearId) setSelectedYearId(found.trainingYearId)
+    }
+  }
 
   useEffect(() => {
     if (!sections.some(section => section.id === sectionId)) setSectionId(sections[0]?.id || '')
@@ -181,6 +201,7 @@ export default function AttendancePage() {
       date,
       sectionId,
       trainingYearId: selectedYearId,
+      sessionId: effectiveSession?.id || null,
       records: students.map(student => ({
         studentId: student.id,
         ...(draft[student.id] || { status: 'present', absenceReason: '' })
@@ -188,9 +209,20 @@ export default function AttendancePage() {
     }))
     setBusy(false)
     if (result.ok) toast(t('common.saved'))
-    else if (result.error === 'late_minutes') toast(t('errors.lateMinutesPositive'), 'error')
-    else if (result.error === 'trainingYear') toast(t('errors.trainingYearRequired'), 'error')
+    else if (result.error === 'minutes_late') toast(t('errors.lateMinutesPositive'), 'error')
+    else if (result.error === 'training_year' || result.error === 'no_training_year') toast(t('errors.trainingYearRequired'), 'error')
+    else if (result.error === 'note_too_long') toast(t('errors.noteTooLong'), 'error')
+    else if (result.error === 'student_scope') toast(t('errors.studentScope'), 'error')
+    else if (result.error === 'session_scope') toast(t('errors.sessionScope'), 'error')
+    else if (result.error === 'absence_reason') toast(t('errors.absenceReason'), 'error')
     else toast(t('errors.generic'), 'error')
+  }
+
+  const removeAttendance = async record => {
+    if (!record || !window.confirm(t('attendance.deleteConfirm'))) return
+    const result = await mutate((current, actor) => deleteAttendance(current, actor, record.id))
+    if (result.ok) toast(t('common.deleted'))
+    else toast(t('errors.forbidden'), 'error')
   }
 
   const resolveRehab = async studentId => {
@@ -256,6 +288,16 @@ export default function AttendancePage() {
 
       <Card>
         <div className="toolbar wrap">
+          <Field label={t('attendance.session')}>
+            <Select value={effectiveSession?.id || ''} onChange={event => changeSession(event.target.value)}>
+              <option value="">{t('attendance.noSession')}</option>
+              {sessions.map(session => (
+                <option key={session.id} value={session.id}>
+                  {session.date} {session.start} — {sectionName(sections.find(s => s.id === session.sectionId), lang)} — {session.coachName}{session.topic ? ` — ${session.topic}` : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label={t('attendance.trainingYear')}>
             <Select value={selectedYearId || ''} onChange={e => setSelectedYearId(e.target.value || null)}>
               <option value="">{t('common.select')}</option>
@@ -305,6 +347,7 @@ export default function AttendancePage() {
                   <th>{t('attendance.absenceReason')}</th>
                   <th>{t('common.note')}</th>
                   <th>{t('attendance.rehab')}</th>
+                  <th>{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -314,6 +357,11 @@ export default function AttendancePage() {
                   const rehab = summary.rehab
                   const history = rehabHistoryFor(student.id)
                   const lateInvalid = row.status === 'late' && !isPositiveInt(row.minutesLate)
+                  const existingRecord = (db.attendance || []).find(record =>
+                    record.studentId === student.id
+                    && record.date === date
+                    && (!selectedYearId || record.trainingYearId === selectedYearId)
+                  )
                   return (
                     <tr key={student.id}>
                       <td><code dir="ltr">{student.code}</code></td>
@@ -367,7 +415,7 @@ export default function AttendancePage() {
                           {ABSENCE_REASONS.map(reason => <option key={reason} value={reason}>{t(`attendance.absence${reason.charAt(0).toUpperCase() + reason.slice(1)}`)}</option>)}
                         </Select>
                       </td>
-                      <td><Input value={row.note} onChange={e => setStudent(student.id, { note: e.target.value })} placeholder={t('common.note')} /></td>
+                      <td><Input value={row.note} onChange={e => setStudent(student.id, { note: e.target.value })} placeholder={t('common.note')} maxLength={2000} /></td>
                       <td>
                         {summary.rehab.triggeredAt ? (
                           <div className="rehab-cell">
@@ -389,6 +437,13 @@ export default function AttendancePage() {
                             <Badge tone="neutral">{t('attendance.rehabHandled')}</Badge>
                             <small className="muted">{t('attendance.rehabHistory')}: {history.map(item => item.triggeredAt).join(', ')}</small>
                           </div>
+                        ) : <span className="muted">—</span>}
+                      </td>
+                      <td>
+                        {existingRecord && canDo('attendance.write') ? (
+                          <button className="icon-btn danger" title={t('common.delete')} onClick={() => removeAttendance(existingRecord)}>
+                            <Trash2 size={15} />
+                          </button>
                         ) : <span className="muted">—</span>}
                       </td>
                     </tr>

@@ -138,6 +138,7 @@ export default function DashboardPage() {
               { label: t('common.female'), value: data.female, color: '#c2703d' }
             ]}
             emptyLabel={t('common.noData')}
+            totalLabel={t('common.total')}
           />
         </Card>
       </div>

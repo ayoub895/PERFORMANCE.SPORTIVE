@@ -479,6 +479,7 @@ export default function StudentDetailPage() {
                     <th>{t('attendance.status')}</th>
                     <th>{t('attendance.reason')}</th>
                     <th>{t('attendance.minutesLate')}</th>
+                    <th>{t('common.note')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -488,6 +489,7 @@ export default function StudentDetailPage() {
                       <td><Badge tone={record.status === 'present' ? 'success' : record.status === 'late' ? 'warning' : 'danger'}>{statusLabel(record.status, lang)}</Badge></td>
                       <td>{reasonLabel(record.absenceReason, lang)}</td>
                       <td>{record.minutesLate || 0}</td>
+                      <td>{record.note || '—'}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -92,6 +92,9 @@ export default function SettingsPage() {
   const [passwordError, setPasswordError] = useState('')
   const [passwordSuccess, setPasswordSuccess] = useState('')
   const [passwordBusy, setPasswordBusy] = useState(false)
+  const [avatarFile, setAvatarFile] = useState(null)
+  const [avatarBusy, setAvatarBusy] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
 
   // The Platform Owner may have explicitly granted access to several institutions. Keep the selected
   // institution valid as the database snapshot changes (including after a
@@ -118,26 +121,77 @@ export default function SettingsPage() {
     setPasswordError('')
     setPasswordSuccess('')
     if (!passwordForm.newPassword || passwordForm.newPassword.length < 6) {
-      setPasswordError('Le mot de passe doit contenir au moins 6 caractères.')
+      setPasswordError(t('settings.passwordTooShort'))
       return
     }
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      setPasswordError('Les deux mots de passe ne correspondent pas.')
+      setPasswordError(t('settings.passwordMismatch'))
       return
     }
     if (!isRemote) {
-      setPasswordError('Le changement de mot de passe est disponible uniquement en mode Supabase.')
+      setPasswordError(t('settings.passwordRemoteOnly'))
       return
     }
     setPasswordBusy(true)
     try {
       await changePassword(passwordForm.newPassword)
-      setPasswordSuccess('Mot de passe modifié avec succès.')
+      setPasswordSuccess(t('settings.passwordChanged'))
       setPasswordForm({ newPassword: '', confirmPassword: '' })
     } catch (error) {
-      setPasswordError(error?.message || 'Échec du changement de mot de passe.')
+      console.error(error)
+      setPasswordError(t('settings.passwordChangeFailed'))
     } finally {
       setPasswordBusy(false)
+    }
+  }
+
+  const uploadAvatar = async event => {
+    event.preventDefault()
+    setAvatarError('')
+    if (!avatarFile) {
+      setAvatarError(t('errors.requiredFields'))
+      return
+    }
+    const type = logoMimeFor(avatarFile)
+    if (!type) {
+      setAvatarError(t('settings.avatarInvalid'))
+      return
+    }
+    if (avatarFile.size > MAX_LOGO_SIZE) {
+      setAvatarError(t('settings.avatarTooLarge'))
+      return
+    }
+    setAvatarBusy(true)
+    try {
+      if (supabaseClient) {
+        if (!institutionId) throw new Error('institution_required')
+        const safeName = String(avatarFile.name || 'avatar').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80)
+        const objectPath = `${institutionId}/${user.id}/${Date.now()}-${safeName}`
+        const { error: uploadError } = await supabaseClient.storage
+          .from('avatars')
+          .upload(objectPath, avatarFile, { contentType: type, upsert: false })
+        if (uploadError) throw uploadError
+        const { error: rpcError } = await supabaseClient.schema('app').rpc('set_my_avatar', { p_avatar_path: objectPath })
+        if (rpcError) throw rpcError
+        await refresh()
+      } else {
+        const dataUrl = await readAsDataUrl(avatarFile)
+        const result = await mutate(draft => {
+          const target = (draft.users || []).find(item => item.id === user.id)
+          if (!target) return { ok: false, error: 'notfound' }
+          target.avatarUrl = dataUrl
+          target.avatarPath = null
+          return { ok: true }
+        })
+        if (!result?.ok) throw new Error(result?.error || 'avatar_save_failed')
+      }
+      setAvatarFile(null)
+      toast(t('settings.avatarSaved'))
+    } catch (error) {
+      console.error(error)
+      setAvatarError(t('errors.generic'))
+    } finally {
+      setAvatarBusy(false)
     }
   }
 
@@ -147,7 +201,9 @@ export default function SettingsPage() {
   const invitations = invitationsForActor(db, user)
   const invitableRoles = ['director', 'admin', 'coach'].filter(role => canInviteRole(user, role, inviteForm.institutionId || institutionId))
   const canInvite = invitableRoles.length > 0
-  const canWriteLogo = Boolean(institutionId) && (canDo('institutions.write') || canDo('platform.institutions.write'))
+  // Logo management is an institutional write (Director only). The Platform
+  // Owner has platform institution creation rights, not institutional writes.
+  const canWriteLogo = Boolean(institutionId) && canDo('institutions.write')
   const canManageAccess = user.role === 'platform_owner' && canDo('platform.users.write') && !supabaseClient
   const backend = backendStatus || {}
   const isRemote = Boolean(supabaseClient)
@@ -721,17 +777,39 @@ export default function SettingsPage() {
 
       </Card>
 
-      <Card title="Changer le mot de passe">
+      <Card title={t('settings.avatarTitle')} subtitle={t('settings.avatarHelp')}>
+        <form className="form-stack" onSubmit={uploadAvatar}>
+          <div className="row-actions">
+            <span className="avatar" style={{ width: 44, height: 44 }}>
+              {user.avatarUrl ? <img src={user.avatarUrl} alt={user.name || ''} /> : String(user.name || '?').trim().slice(0, 1)}
+            </span>
+            <span className="muted small">{user.name}</span>
+          </div>
+          <Field label={t('settings.avatarUpload')} required hint="PNG, JPG, WEBP — 2 MB">
+            <input
+              className="input"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={e => setAvatarFile(e.target.files?.[0] || null)}
+              required
+            />
+          </Field>
+          {avatarError ? <div className="form-error">{avatarError}</div> : null}
+          <Button type="submit" icon={Users} disabled={avatarBusy || !avatarFile}>{t('settings.avatarUpload')}</Button>
+        </form>
+      </Card>
+
+      <Card title={t('settings.changePassword')}>
         <form className="form-stack" onSubmit={changePasswordSubmit}>
-          <Field label="Nouveau mot de passe" required>
+          <Field label={t('settings.newPassword')} required>
             <Input type="password" value={passwordForm.newPassword} onChange={e => setPasswordForm({ ...passwordForm, newPassword: e.target.value })} autoComplete="new-password" required />
           </Field>
-          <Field label="Confirmer le mot de passe" required>
+          <Field label={t('settings.confirmPassword')} required>
             <Input type="password" value={passwordForm.confirmPassword} onChange={e => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })} autoComplete="new-password" required />
           </Field>
           {passwordError ? <div className="form-error">{passwordError}</div> : null}
           {passwordSuccess ? <div className="form-success">{passwordSuccess}</div> : null}
-          <Button type="submit" disabled={passwordBusy}>{passwordBusy ? '...' : 'Changer le mot de passe'}</Button>
+          <Button type="submit" disabled={passwordBusy}>{passwordBusy ? '...' : t('settings.changePassword')}</Button>
         </form>
       </Card>
 

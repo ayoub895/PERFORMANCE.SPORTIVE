@@ -23,7 +23,6 @@ import {
   addStudent,
   archiveStudent,
   importStudents,
-  isPlatformOwner,
   listStudents,
   restoreStudent,
   sectionName,
@@ -128,7 +127,8 @@ export default function StudentsPage() {
       .filter(student => student.status === 'archived').length,
     [db, institutionId]
   )
-  const canArchiveOrRestore = canDo('students.delete') || isPlatformOwner(user)
+  // The read-only Platform Owner never receives institutional delete actions.
+  const canArchiveOrRestore = canDo('students.delete')
 
   const importPreview = useMemo(() => {
     if (!importFile) return null

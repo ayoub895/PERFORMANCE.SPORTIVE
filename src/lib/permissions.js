@@ -200,10 +200,6 @@ export function visibleInstitutionIds(user, institutions = null) {
   return []
 }
 
-export function isReadOnlyRole(user) {
-  return Boolean(user) && normalizeRole(user.role) === 'coach'
-}
-
 /**
  * Exact invitation authority matrix. A role above the inviter is never allowed
  * and institution users are confined to their own institution.

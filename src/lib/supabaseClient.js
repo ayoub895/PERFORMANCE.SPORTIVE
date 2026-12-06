@@ -138,21 +138,6 @@ export async function getCurrentUserId() {
   return error ? null : (data?.user?.id || null)
 }
 
-/** Institution scope comes from app.my_context(), never from profiles.institution_id. */
-export async function getCurrentInstitutionId() {
-  if (!supabase) return null
-  const { data, error } = await supabase.schema('app').rpc('my_context')
-  if (error || !Array.isArray(data?.institution_ids) || data.institution_ids.length === 0) return null
-  return data.institution_ids[0]
-}
-
-/** Retained for compatibility; authorization itself is server-side through RLS. */
-export async function getCurrentRole() {
-  if (!supabase) return null
-  const { data, error } = await supabase.schema('app').rpc('my_context')
-  return error ? null : (data?.role || null)
-}
-
 export async function signIn(email, password) {
   if (!supabase) throw new Error('backend_unavailable')
   const { data, error } = await supabase.auth.signInWithPassword({ email, password })
@@ -164,17 +149,6 @@ export async function signOut() {
   if (!supabase) return
   const { error } = await supabase.auth.signOut()
   if (error) throw error
-}
-
-/**
- * Fail-closed scope helper retained for older callers. Prefer repository reads,
- * which are scoped explicitly and audited by RLS.
- */
-export async function withInstitutionScope(queryBuilder, explicitInstitutionId = null) {
-  if (!supabase) throw new Error('backend_unavailable')
-  const institutionId = explicitInstitutionId || await getCurrentInstitutionId()
-  if (!institutionId) throw new Error('institution_scope_required')
-  return queryBuilder.eq('institution_id', institutionId)
 }
 
 export default supabase
