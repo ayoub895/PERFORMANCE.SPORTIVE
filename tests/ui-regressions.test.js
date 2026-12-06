@@ -53,8 +53,9 @@ test('year and program permanent deletion is routed through audited Supabase RPC
 
 
 test('service worker cache version is advanced so installed clients can receive the repaired assets', () => {
-  assert.match(sw, /const CACHE = CACHE_PREFIX \+ 'v5'/)
+  assert.match(sw, /const CACHE = CACHE_PREFIX \+ 'v6'/)
   assert.doesNotMatch(sw, /CACHE_PREFIX \+ 'v3'/)
+  assert.doesNotMatch(sw, /CACHE_PREFIX \+ 'v5'/)
 })
 
 

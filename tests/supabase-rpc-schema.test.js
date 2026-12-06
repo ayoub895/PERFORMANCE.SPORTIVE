@@ -34,7 +34,9 @@ const RPC_SOURCES = [
 // deletion or a duplicated call fails the suite.
 const EXPECTED_RPC_COUNTS = {
   my_context: 5,
-  accept_invitation: 2,
+  // Both invitation entry points share one redemption helper, so the RPC is
+  // named once in the client source and cannot be duplicated accidentally.
+  accept_invitation: 1,
   set_result_status: 1,
   year_cleanup_counts: 1,
   year_program_storage_paths: 1,
@@ -161,12 +163,15 @@ test('invitation acceptance uses the Auth-link session, sets password, and never
   assert.ok(server.includes("new URL('/', appUrl())"))
   assert.ok(!server.includes("new URL('/login'"))
 
-  const migration = read('supabase/migrations/20261206000000_0038_invitation_acceptance_immediate_activation.sql')
+  const migration = read('supabase/migrations/20261206020000_0040_invitation_acceptance_idempotent.sql')
   assert.ok(migration.includes("'active'"))
   assert.ok(!migration.includes('email_confirmed_at is null'))
   assert.ok(migration.includes("'membership_status', 'active'"))
   assert.ok(migration.includes("set_config('app.invitation_acceptance', 'on', true)"))
   assert.ok(migration.includes('validate_membership_transition'))
+  assert.ok(migration.includes("if v_inv.status = 'accepted'"))
+  assert.ok(migration.includes('for update'))
+  assert.ok(migration.includes('return v_inv.institution_id'))
 })
 
 test('service-role remains server-only and limited to the Auth admin client', () => {
