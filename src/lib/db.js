@@ -1606,6 +1606,7 @@ export function addStudentNote(db, actor, studentId, text) {
   const note = {
     id: uid('note'),
     institutionId: student.institutionId,
+    trainingYearId: student.trainingYearId || null,
     studentId,
     text: body,
     authorId: actor.id,
