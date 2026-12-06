@@ -18,7 +18,7 @@ supabase/
   MASTER_SETUP.sql          self-contained SQL Editor file (generated, ordered)
   .env.example             placeholder-only environment variables
   config.toml              local preparation skeleton (no credentials)
-  migrations/              0001-0037 plus two historical no-op ledger markers (0035-0037 are local/additive and not applied to the new target)
+  migrations/              0001-0046 plus two historical no-op ledger markers (later migrations are local/additive and not applied to the new target until explicitly reviewed)
   functions/               secured Edge Function source; compare with deployed versions before redeploying
   patches/                 additive patches for the previous hosted project (historical)
   docs/                    architecture, schema, security, setup, recovery, decisions
@@ -88,7 +88,7 @@ node supabase/tests/run-static-checks.mjs
 node scripts/build-supabase-package.mjs
 ```
 
-The static commands are read-only. `build-supabase-package.mjs` regenerates `MASTER_SETUP.sql` from the numbered migrations; it performs no network or database access. The generated `MASTER_SETUP.sql` embeds the local migration chain 0001-0037 (0035-0037 are local/additive and not applied to the new target) plus two historical no-op ledger markers for a NEW, EMPTY test project only. The original hosted SQL bodies for 0021, 0022 and the two auto-activation markers are not available from Supabase migration metadata; see `docs/MIGRATION_ORDER.md`. Never run the clean-install master file on the target project.
+The static commands are read-only. `build-supabase-package.mjs` regenerates `MASTER_SETUP.sql` from the numbered migrations; it performs no network or database access. The generated `MASTER_SETUP.sql` embeds the local migration chain 0001-0046 (later migrations are local/additive and not applied to the new target until explicitly reviewed) plus two historical no-op ledger markers for a NEW, EMPTY test project only. The original hosted SQL bodies for 0021, 0022 and the two auto-activation markers are not available from Supabase migration metadata; see `docs/MIGRATION_ORDER.md`. Never run the clean-install master file on the target project.
 
 
 ## Historical hosted project sync — 2026-11-25 (previous project)

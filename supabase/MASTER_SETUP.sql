@@ -7121,6 +7121,737 @@ comment on function app.accept_invitation(text) is
 
 grant execute on function app.accept_invitation(text) to authenticated;
 -- END MIGRATION 20261206020000_0040_invitation_acceptance_idempotent.sql
+
+-- BEGIN MIGRATION 20261206030000_0041_owner_readonly_sessions_attendance_crud.sql
+-- Source: supabase/migrations/20261206030000_0041_owner_readonly_sessions_attendance_crud.sql
+-- =============================================================================
+-- Migration 0041 - Platform Owner read-only institutions + sessions/attendance
+-- operational CRUD policies.
+-- =============================================================================
+-- Context:
+--   * 0012 allowed the Platform Owner to UPDATE every institutions row through
+--     platform.institutions.write (the 0009 policy was widened there). The
+--     Platform Owner must never change institution data (name/logo/...):
+--     institution creation remains the audited app.create_institution RPC,
+--     while every direct UPDATE now requires the institution-scoped
+--     institutions.write permission (Director only).
+--   * Sessions had INSERT but no UPDATE/DELETE. Coaches must be able to edit
+--     and delete their own sessions only; Director/Admin may manage every
+--     session of their institution. The role check mirrors sessions_insert.
+--   * Attendance had INSERT/UPDATE but no DELETE. Attendance CRUD within the
+--     same institution is a core feature; DELETE uses attendance.write and
+--     institution scope (RLS already limits SELECT/INSERT/UPDATE the same way).
+--
+-- Additive and non-destructive: no row is deleted and no data is rewritten.
+
+-- -----------------------------------------------------------------------------
+-- 1. institutions: remove the Platform Owner platform-write branch.
+-- -----------------------------------------------------------------------------
+drop policy if exists institutions_update on public.institutions;
+create policy institutions_update on public.institutions for update to authenticated
+using (
+  app_private.is_active_user()
+  and app_private.can_access_institution(id)
+  and app_private.has_permission('institutions.write', id)
+)
+with check (
+  app_private.is_active_user()
+  and app_private.can_access_institution(id)
+  and app_private.has_permission('institutions.write', id)
+);
+
+-- -----------------------------------------------------------------------------
+-- 2. sessions: update and delete, with coach ownership.
+-- -----------------------------------------------------------------------------
+drop policy if exists sessions_update on public.sessions;
+create policy sessions_update on public.sessions for update to authenticated
+using (
+  app_private.can_access_institution(institution_id)
+  and app_private.has_permission('sessions.write', institution_id)
+  and (
+    app_private.role_for_institution(institution_id) is distinct from 'coach'::public.app_role
+    or coach_id = (select auth.uid())
+  )
+)
+with check (
+  app_private.can_access_institution(institution_id)
+  and app_private.has_permission('sessions.write', institution_id)
+  and (
+    app_private.role_for_institution(institution_id) is distinct from 'coach'::public.app_role
+    or coach_id = (select auth.uid())
+  )
+);
+
+drop policy if exists sessions_delete on public.sessions;
+create policy sessions_delete on public.sessions for delete to authenticated
+using (
+  app_private.can_access_institution(institution_id)
+  and app_private.has_permission('sessions.write', institution_id)
+  and (
+    app_private.role_for_institution(institution_id) is distinct from 'coach'::public.app_role
+    or coach_id = (select auth.uid())
+  )
+);
+
+grant update, delete on public.sessions to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 3. attendance: delete inside the same institution.
+-- -----------------------------------------------------------------------------
+drop policy if exists attendance_delete on public.attendance;
+create policy attendance_delete on public.attendance for delete to authenticated
+using (
+  app_private.can_access_institution(institution_id)
+  and app_private.has_permission('attendance.write', institution_id)
+);
+
+grant delete on public.attendance to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 4. Make the new columns visible to the API roles.
+--    sessions.updated_at is added in this migration so the domain can persist
+--    an edit timestamp. The column is created idempotently.
+-- -----------------------------------------------------------------------------
+alter table public.sessions add column if not exists updated_at timestamptz not null default now();
+
+comment on policy institutions_update on public.institutions is
+  'Institutional updates require institutions.write (Director). The read-only Platform Owner keeps platform.institutions.write for the creation RPC only.';
+comment on policy sessions_update on public.sessions is
+  'sessions.write within the institution; coaches only update sessions they own (coach_id = auth.uid()).';
+comment on policy sessions_delete on public.sessions is
+  'sessions.write within the institution; coaches only delete sessions they own (coach_id = auth.uid()).';
+comment on policy attendance_delete on public.attendance is
+  'Attendance CRUD inside the same institution; attendance.write is required.';
+-- END MIGRATION 20261206030000_0041_owner_readonly_sessions_attendance_crud.sql
+
+-- BEGIN MIGRATION 20261206040000_0042_conversation_editing_and_hides.sql
+-- Source: supabase/migrations/20261206040000_0042_conversation_editing_and_hides.sql
+-- =============================================================================
+-- Migration 0042 - Conversation parity: type, edited marker, per-user hides,
+-- message update policy and Realtime publication.
+-- =============================================================================
+-- The application already models conversations/messages in one snapshot, but
+-- the hosted schema only stored the base rows:
+--   * conversations had no explicit direct/group type;
+--   * messages had no edited_at marker;
+--   * deleting a conversation or a message for one user had no storage, so a
+--     DELETE would either be impossible or would destroy other participants'
+--     history. This migration stores a per-user hide row instead; the
+--     conversation/message itself is never removed for other participants.
+--   * messages had no UPDATE policy, therefore the sender could not edit.
+--   * Realtime was not enabled on the communication tables.
+--
+-- Additive, idempotent and non-destructive: no conversation, message or read
+-- receipt is deleted or rewritten. Existing conversations are classified from
+-- their participant count without removing anything.
+
+begin;
+
+-- -----------------------------------------------------------------------------
+-- 1. Columns.
+-- -----------------------------------------------------------------------------
+alter table public.conversations
+  add column if not exists type text not null default 'direct';
+
+update public.conversations c
+set type = 'group'
+where c.type = 'direct'
+  and 2 < (
+    select count(*) from public.conversation_participants cp
+    where cp.conversation_id = c.id
+  );
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'conversations_type_check'
+      and conrelid = 'public.conversations'::regclass
+  ) then
+    alter table public.conversations
+      add constraint conversations_type_check check (type in ('direct', 'group'));
+  end if;
+end;
+$$;
+
+alter table public.messages
+  add column if not exists edited_at timestamptz;
+
+-- -----------------------------------------------------------------------------
+-- 2. Per-user hide tables. A row means "hidden for this user only".
+-- -----------------------------------------------------------------------------
+create table if not exists public.conversation_hides (
+  id              uuid primary key default gen_random_uuid(),
+  institution_id  uuid not null references public.institutions(id) on delete cascade,
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  user_id         uuid not null references public.profiles(id) on delete cascade,
+  hidden_at       timestamptz not null default now()
+);
+
+create unique index if not exists conversation_hides_uidx
+  on public.conversation_hides (conversation_id, user_id);
+create index if not exists conversation_hides_user_idx
+  on public.conversation_hides (user_id, hidden_at desc);
+create index if not exists conversation_hides_institution_idx
+  on public.conversation_hides (institution_id);
+
+create table if not exists public.message_hides (
+  id              uuid primary key default gen_random_uuid(),
+  institution_id  uuid not null references public.institutions(id) on delete cascade,
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  message_id      uuid not null references public.messages(id) on delete cascade,
+  user_id         uuid not null references public.profiles(id) on delete cascade,
+  hidden_at       timestamptz not null default now()
+);
+
+create unique index if not exists message_hides_uidx
+  on public.message_hides (message_id, user_id);
+create index if not exists message_hides_user_idx
+  on public.message_hides (user_id, hidden_at desc);
+create index if not exists message_hides_institution_idx
+  on public.message_hides (institution_id);
+create index if not exists message_hides_conversation_idx
+  on public.message_hides (conversation_id);
+
+-- -----------------------------------------------------------------------------
+-- 3. RLS + grants. New tables must not inherit permissive default grants.
+-- -----------------------------------------------------------------------------
+alter table public.conversation_hides enable row level security;
+alter table public.message_hides enable row level security;
+
+revoke all on public.conversation_hides from anon, authenticated;
+revoke all on public.message_hides from anon, authenticated;
+grant select, insert, delete on public.conversation_hides to authenticated;
+grant select, insert, delete on public.message_hides to authenticated;
+
+drop policy if exists conversation_hides_select on public.conversation_hides;
+create policy conversation_hides_select on public.conversation_hides for select to authenticated
+using (
+  user_id = (select auth.uid())
+  and app_private.can_access_institution(institution_id)
+);
+
+drop policy if exists conversation_hides_insert on public.conversation_hides;
+create policy conversation_hides_insert on public.conversation_hides for insert to authenticated
+with check (
+  user_id = (select auth.uid())
+  and app_private.can_access_institution(institution_id)
+  and exists (
+    select 1 from public.conversations c
+    where c.id = conversation_hides.conversation_id
+      and c.institution_id = conversation_hides.institution_id
+      and (
+        app_private.is_conversation_participant(c.id)
+        or c.created_by = (select auth.uid())
+      )
+  )
+);
+
+drop policy if exists conversation_hides_delete on public.conversation_hides;
+create policy conversation_hides_delete on public.conversation_hides for delete to authenticated
+using (
+  user_id = (select auth.uid())
+  and app_private.can_access_institution(institution_id)
+);
+
+drop policy if exists message_hides_select on public.message_hides;
+create policy message_hides_select on public.message_hides for select to authenticated
+using (
+  user_id = (select auth.uid())
+  and app_private.can_access_institution(institution_id)
+);
+
+drop policy if exists message_hides_insert on public.message_hides;
+create policy message_hides_insert on public.message_hides for insert to authenticated
+with check (
+  user_id = (select auth.uid())
+  and app_private.can_access_institution(institution_id)
+  and exists (
+    select 1
+    from public.messages m
+    join public.conversations c on c.id = m.conversation_id
+    where m.id = message_hides.message_id
+      and m.conversation_id = message_hides.conversation_id
+      and m.institution_id = message_hides.institution_id
+      and c.institution_id = message_hides.institution_id
+      and app_private.is_conversation_participant(c.id)
+  )
+);
+
+drop policy if exists message_hides_delete on public.message_hides;
+create policy message_hides_delete on public.message_hides for delete to authenticated
+using (
+  user_id = (select auth.uid())
+  and app_private.can_access_institution(institution_id)
+);
+
+-- -----------------------------------------------------------------------------
+-- 4. Message editing: sender only, inside the same conversation/institution.
+-- -----------------------------------------------------------------------------
+drop policy if exists messages_update on public.messages;
+create policy messages_update on public.messages for update to authenticated
+using (
+  app_private.can_access_institution(institution_id)
+  and app_private.has_permission('conversations.write', institution_id)
+  and sender_id = (select auth.uid())
+  and app_private.is_conversation_participant(conversation_id)
+)
+with check (
+  app_private.can_access_institution(institution_id)
+  and app_private.has_permission('conversations.write', institution_id)
+  and sender_id = (select auth.uid())
+  and app_private.is_conversation_participant(conversation_id)
+);
+
+grant update on public.messages to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 5. Keep conversations.updated_at fresh without giving clients UPDATE on the
+--    conversation row. The client only inserts messages.
+-- -----------------------------------------------------------------------------
+create or replace function app_private.touch_conversation_on_message()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.conversations
+  set updated_at = greatest(coalesce(updated_at, NEW.created_at), NEW.created_at)
+  where id = NEW.conversation_id;
+  return NEW;
+end;
+$$;
+
+revoke all on function app_private.touch_conversation_on_message() from public, anon, authenticated;
+
+drop trigger if exists trg_touch_conversation_on_message on public.messages;
+create trigger trg_touch_conversation_on_message
+after insert on public.messages
+for each row execute function app_private.touch_conversation_on_message();
+
+-- -----------------------------------------------------------------------------
+-- 6. Realtime publication (only if the standard publication exists).
+-- -----------------------------------------------------------------------------
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'conversations'
+    ) then
+      alter publication supabase_realtime add table public.conversations;
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'messages'
+    ) then
+      alter publication supabase_realtime add table public.messages;
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'message_reads'
+    ) then
+      alter publication supabase_realtime add table public.message_reads;
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'conversation_hides'
+    ) then
+      alter publication supabase_realtime add table public.conversation_hides;
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'message_hides'
+    ) then
+      alter publication supabase_realtime add table public.message_hides;
+    end if;
+  end if;
+end;
+$$;
+
+comment on table public.conversation_hides is
+  'Delete-for-me conversation hides. The conversation row is never removed for other participants.';
+comment on table public.message_hides is
+  'Delete-for-me message hides. The message row is never removed for other participants.';
+comment on column public.messages.edited_at is
+  'Set when the original sender edits the body; the UI displays an edited marker.';
+comment on column public.conversations.type is
+  'direct = exactly two participants, group = three or more.';
+
+commit;
+-- END MIGRATION 20261206040000_0042_conversation_editing_and_hides.sql
+
+-- BEGIN MIGRATION 20261206050000_0043_bmi_category_contract.sql
+-- Source: supabase/migrations/20261206050000_0043_bmi_category_contract.sql
+-- =============================================================================
+-- Migration 0043 — BMI category contract alignment.
+-- =============================================================================
+-- The application (src/lib/calc.js) emits obesity_i / obesity_ii / obesity_iii,
+-- while the original 0004 check only accepted obesity_1 / obesity_2 / obesity_3.
+-- This migration makes the JavaScript values the canonical write contract and
+-- keeps the numeric aliases accepted so historical rows remain valid. It does
+-- not rewrite any measurement row and does not change age-based classification.
+-- Prepared locally only; apply to a hosted project only after explicit review.
+-- =============================================================================
+
+begin;
+
+alter table public.measurements
+  drop constraint if exists measurements_category_allowed;
+
+alter table public.measurements
+  add constraint measurements_category_allowed check (
+    bmi_category is null or bmi_category in (
+      'underweight', 'normal', 'overweight',
+      'obesity_i', 'obesity_ii', 'obesity_iii',
+      'obesity_1', 'obesity_2', 'obesity_3'
+    )
+  );
+
+comment on constraint measurements_category_allowed on public.measurements is
+  'Canonical writes use obesity_i/obesity_ii/obesity_iii (matching src/lib/calc.js); obesity_1/obesity_2/obesity_3 remain accepted only for historical-row compatibility.';
+
+commit;
+-- END MIGRATION 20261206050000_0043_bmi_category_contract.sql
+
+-- BEGIN MIGRATION 20261206060000_0044_message_edit_touch_conversation.sql
+-- Source: supabase/migrations/20261206060000_0044_message_edit_touch_conversation.sql
+-- =============================================================================
+-- Migration 0044 — touch conversation timestamp when a message is edited.
+-- =============================================================================
+-- Migration 0042 already refreshes conversations.updated_at on INSERT via
+-- touch_conversation_on_message(). Edits must do the same so an edited message
+-- bubbles the conversation up and every participant sees fresh ordering.
+-- Additive and idempotent; no message row is rewritten by this migration.
+-- Prepared locally only; apply to a hosted project only after explicit review.
+-- =============================================================================
+
+create or replace function app_private.touch_conversation_on_message_edit()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.conversations
+  set updated_at = greatest(coalesce(updated_at, NEW.edited_at), NEW.edited_at, now())
+  where id = NEW.conversation_id;
+  return NEW;
+end;
+$$;
+
+revoke all on function app_private.touch_conversation_on_message_edit() from public, anon, authenticated;
+
+drop trigger if exists trg_touch_conversation_on_message_edit on public.messages;
+create trigger trg_touch_conversation_on_message_edit
+after update of body, edited_at on public.messages
+for each row
+when (OLD.body is distinct from NEW.body or OLD.edited_at is distinct from NEW.edited_at)
+execute function app_private.touch_conversation_on_message_edit();
+-- END MIGRATION 20261206060000_0044_message_edit_touch_conversation.sql
+
+-- BEGIN MIGRATION 20261206070000_0045_conversation_media.sql
+-- Source: supabase/migrations/20261206070000_0045_conversation_media.sql
+-- =============================================================================
+-- Migration 0045 — conversation media attachments (image / video / audio).
+-- =============================================================================
+-- Adds optional attachment columns to public.messages and a private
+-- conversation-media Storage bucket. Object names are
+-- {institution_id}/{conversation_id}/{file}. Message bytes never enter the
+-- messages table; only the storage path and metadata are stored.
+-- Prepared locally only; apply to a hosted project only after explicit review.
+-- =============================================================================
+
+begin;
+
+alter table public.messages
+  add column if not exists attachment_kind text,
+  add column if not exists attachment_path text,
+  add column if not exists attachment_name text,
+  add column if not exists attachment_mime_type text,
+  add column if not exists attachment_size bigint;
+
+alter table public.messages
+  drop constraint if exists messages_attachment_kind_check;
+alter table public.messages
+  add constraint messages_attachment_kind_check
+  check (attachment_kind is null or attachment_kind in ('image', 'video', 'audio'));
+
+alter table public.messages
+  drop constraint if exists messages_attachment_fields_check;
+alter table public.messages
+  add constraint messages_attachment_fields_check check (
+    (attachment_kind is null and attachment_path is null)
+    or (
+      attachment_kind is not null
+      and attachment_path is not null
+      and attachment_name is not null
+      and attachment_mime_type is not null
+      and attachment_size is not null
+      and attachment_size > 0
+    )
+  );
+
+comment on column public.messages.attachment_path is
+  'Private conversation-media object path: {institution_id}/{conversation_id}/{file}.';
+comment on column public.messages.attachment_kind is
+  'image, video or audio when attachment_path is set; null for text-only messages.';
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values
+  ('conversation-media', 'conversation-media', false, 26214400,
+   array['image/png', 'image/jpeg', 'image/webp', 'image/gif',
+         'video/mp4', 'video/webm', 'video/quicktime',
+         'audio/mpeg', 'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/x-wav', 'audio/wav'])
+on conflict (id) do update set
+  public = false,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists conversation_media_select on storage.objects;
+create policy conversation_media_select on storage.objects for select to authenticated
+using (
+  bucket_id = 'conversation-media'
+  and app_private.can_access_institution(app_private.storage_institution_id(name))
+  and exists (
+    select 1 from public.conversations c
+    where c.id::text = split_part(name, '/', 2)
+      and app_private.is_conversation_participant(c.id)
+  )
+);
+
+drop policy if exists conversation_media_insert on storage.objects;
+create policy conversation_media_insert on storage.objects for insert to authenticated
+with check (
+  bucket_id = 'conversation-media'
+  and app_private.can_access_institution(app_private.storage_institution_id(name))
+  and app_private.has_permission('conversations.write', app_private.storage_institution_id(name))
+  and exists (
+    select 1 from public.conversations c
+    where c.id::text = split_part(name, '/', 2)
+      and c.institution_id = app_private.storage_institution_id(name)
+      and (
+        app_private.is_conversation_participant(c.id)
+        or c.created_by = (select auth.uid())
+      )
+  )
+);
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'messages'
+    ) then
+      alter publication supabase_realtime add table public.messages;
+    end if;
+  end if;
+end;
+$$;
+
+commit;
+-- END MIGRATION 20261206070000_0045_conversation_media.sql
+
+-- BEGIN MIGRATION 20261206080000_0046_avatar_support.sql
+-- Source: supabase/migrations/20261206080000_0046_avatar_support.sql
+-- =============================================================================
+-- Migration 0046 — user avatar storage and set_my_avatar RPC.
+-- =============================================================================
+-- Adds the private avatars bucket. Object names are
+-- {institution_id}/{user_id}/{file}; only the owner segment may write and only
+-- members of that institution may read. profiles.avatar_path already exists
+-- (0002); this migration only adds storage, policies and the audited RPC that
+-- sets it. Prepared locally only; apply after explicit hosted review.
+-- =============================================================================
+
+begin;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values
+  ('avatars', 'avatars', false, 2097152,
+   array['image/png', 'image/jpeg', 'image/webp'])
+on conflict (id) do update set
+  public = false,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists avatar_select on storage.objects;
+create policy avatar_select on storage.objects for select to authenticated
+using (
+  bucket_id = 'avatars'
+  and app_private.can_access_institution(app_private.storage_institution_id(name))
+);
+
+drop policy if exists avatar_insert on storage.objects;
+create policy avatar_insert on storage.objects for insert to authenticated
+with check (
+  bucket_id = 'avatars'
+  and app_private.can_access_institution(app_private.storage_institution_id(name))
+  and split_part(name, '/', 2) = (select auth.uid())::text
+);
+
+drop policy if exists avatar_update on storage.objects;
+create policy avatar_update on storage.objects for update to authenticated
+using (
+  bucket_id = 'avatars'
+  and app_private.can_access_institution(app_private.storage_institution_id(name))
+  and split_part(name, '/', 2) = (select auth.uid())::text
+)
+with check (
+  bucket_id = 'avatars'
+  and app_private.can_access_institution(app_private.storage_institution_id(name))
+  and split_part(name, '/', 2) = (select auth.uid())::text
+);
+
+drop policy if exists avatar_delete on storage.objects;
+create policy avatar_delete on storage.objects for delete to authenticated
+using (
+  bucket_id = 'avatars'
+  and app_private.can_access_institution(app_private.storage_institution_id(name))
+  and split_part(name, '/', 2) = (select auth.uid())::text
+);
+
+create or replace function app.set_my_avatar(p_avatar_path text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_institution uuid;
+  v_owner text;
+begin
+  if auth.uid() is null then
+    raise exception 'authentication required' using errcode = '42501';
+  end if;
+  if p_avatar_path is null or btrim(p_avatar_path) = '' then
+    raise exception 'avatar path required' using errcode = '22023';
+  end if;
+  v_institution := app_private.storage_institution_id(p_avatar_path);
+  v_owner := split_part(p_avatar_path, '/', 2);
+  if v_institution is null or v_owner is distinct from auth.uid()::text then
+    raise exception 'avatar path must belong to the signed-in user' using errcode = '42501';
+  end if;
+  if not app_private.can_access_institution(v_institution) then
+    raise exception 'institution scope violation' using errcode = '42501';
+  end if;
+  update public.profiles
+  set avatar_path = p_avatar_path, updated_at = now()
+  where id = auth.uid();
+  if not found then
+    raise exception 'profile not found' using errcode = '42501';
+  end if;
+end;
+$$;
+
+revoke all on function app.set_my_avatar(text) from public, anon;
+grant execute on function app.set_my_avatar(text) to authenticated;
+
+comment on function app.set_my_avatar(text) is
+  'Sets the signed-in user avatar_path after validating the {institution}/{user}/ object prefix.';
+
+commit;
+-- END MIGRATION 20261206080000_0046_avatar_support.sql
+
+-- BEGIN MIGRATION 20261206090000_0047_conversation_members_rpc.sql
+-- Source: supabase/migrations/20261206090000_0047_conversation_members_rpc.sql
+-- =============================================================================
+-- Migration 0047 — conversation member directory RPC.
+-- =============================================================================
+-- Conversation pickers need peer name/role/avatar for the caller's own
+-- institution(s). The profiles RLS already returns peer profiles, but the
+-- memberships RLS only returns another user's membership to users with
+-- users.write, so a coach snapshot cannot tell a peer's institution or role.
+-- This narrow SECURITY DEFINER directory returns ONLY active director/admin/
+-- coach members of institutions the caller can already access: user id, display
+-- name, institution role, institution id, avatar path and account status.
+-- It exposes no e-mail, password or unrelated profile fields.
+-- Prepared locally only; apply to a hosted project only after explicit review.
+-- =============================================================================
+
+create or replace function app.conversation_members()
+returns table (
+  user_id uuid,
+  full_name text,
+  role public.app_role,
+  institution_id uuid,
+  avatar_path text,
+  account_status text
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not app_private.is_active_user() then
+    raise exception 'active membership required' using errcode = '42501';
+  end if;
+  return query
+  select
+    m.user_id,
+    p.full_name,
+    m.role,
+    m.institution_id,
+    p.avatar_path,
+    coalesce(p.account_status, 'active')
+  from public.institution_memberships m
+  join public.profiles p on p.id = m.user_id
+  where m.status = 'active'
+    and m.role in ('director'::public.app_role, 'admin'::public.app_role, 'coach'::public.app_role)
+    and coalesce(p.account_status, 'active') = 'active'
+    and app_private.can_access_institution(m.institution_id);
+end;
+$$;
+
+revoke all on function app.conversation_members() from public, anon;
+grant execute on function app.conversation_members() to authenticated;
+
+comment on function app.conversation_members() is
+  'Directory of active institution members the caller may start conversations with; scoped by accessible_institution_ids().';
+-- END MIGRATION 20261206090000_0047_conversation_members_rpc.sql
+
+-- BEGIN MIGRATION 20261206100000_0048_session_attendance_link.sql
+-- Source: supabase/migrations/20261206100000_0048_session_attendance_link.sql
+-- =============================================================================
+-- Migration 0048 — explicit session / attendance linkage and session notes.
+-- =============================================================================
+-- Attendance rows were keyed only by student + date + training year, leaving
+-- the link to a training session implicit (same date/section). This migration
+-- adds an OPTIONAL session_id so attendance can be taken from inside a session
+-- without creating a second, conflicting record: the existing unique key
+-- (student_id, training_year_id, attendance_date) still guarantees one record
+-- per student per day. It also adds free-text session topic/type/note columns.
+-- Additive only; historical rows keep session_id NULL and are never rewritten.
+-- Prepared locally only; apply to a hosted project only after explicit review.
+-- =============================================================================
+
+begin;
+
+alter table public.sessions
+  add column if not exists topic text not null default '',
+  add column if not exists training_type text not null default '',
+  add column if not exists note text not null default '';
+
+alter table public.attendance
+  add column if not exists session_id uuid references public.sessions(id) on delete set null;
+
+create index if not exists attendance_session_idx
+  on public.attendance (session_id);
+
+comment on column public.sessions.topic is
+  'Free-text session subject entered by the coach/director (never invented).';
+comment on column public.sessions.training_type is
+  'Free-text training type entered by the coach/director (never invented).';
+comment on column public.sessions.note is
+  'General note attached to the session itself; per-student notes live on attendance.note.';
+comment on column public.attendance.session_id is
+  'Optional link to the training session this attendance row was taken in; null for date-based rows.';
+
+commit;
+-- END MIGRATION 20261206100000_0048_session_attendance_link.sql
 -- =============================================================================
 -- END OF MASTER_SETUP.sql
 -- Generated locally for https://sfgoqejvbyrbboxluult.supabase.co

@@ -17,13 +17,14 @@ This file describes the source package only. No Supabase connection, SQL executi
 - Migration `0039_year_scoped_program_cleanup` adds optional `programs.training_year_id`, tracks that relationship in program deletion metadata, exposes authorised Storage paths for year cleanup, and removes year-linked program metadata/audit copies when the year is archived or permanently deleted.
 - Programs uploaded while a training year is selected are linked to that year. Institution-wide programs (`training_year_id IS NULL`) remain separate and are preserved during year cleanup.
 - `supabase/MASTER_SETUP.sql` was regenerated from the numbered migration files. It is for a new empty Supabase project only; do not run it against the existing project.
+- Master repair (2026-12-06): migrations `0043` (BMI category contract), `0044` (touch conversation on message edit), `0045` (conversation media bucket/columns) and `0046` (avatars bucket + `app.set_my_avatar`) are prepared locally in `supabase/migrations/` and embedded in the regenerated `MASTER_SETUP.sql`. They were **not** applied to any hosted project in this pass; apply them only after explicit review. See `reports/PERFORMANCE_SPORTIVE_MASTER_REPAIR_REPORT_2026_12_06.md`.
 
 ## Local verification performed
 
-- `npm test`: 244/244 passed, including the new invitation callback and retry tests.
+- `npm test`: 252/252 passed (244 pre-existing + 8 new master-repair tests), including the invitation callback and retry tests.
 - `npm run verify:static`: 33/33 passed.
-- `npm run test:supabase`: 331/331 passed.
-- `npm run build`: completed. `dist/` contains 65 files (7,107,154 bytes) and all `index.html` asset references resolve.
+- `npm run test:supabase`: 349/349 passed.
+- `npm run build`: completed. `dist/` was rebuilt from the repaired source (66 files) and all `index.html` asset references resolve.
 - No live Supabase, Auth e-mail or browser end-to-end invitation test was possible in this environment.
 
 ## Live verification not performed
