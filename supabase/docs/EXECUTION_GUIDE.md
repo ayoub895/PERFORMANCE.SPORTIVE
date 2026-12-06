@@ -46,7 +46,7 @@ the first error. This is not a repeatable upgrade migration and must not be run 
 The following remain separate, explicitly authorised operations and are **not**
 claimed to be performed by this file:
 
-1. Auth provider settings and email confirmation policy. The app uses Supabase Auth `inviteUserByEmail()` and does not configure an external SMTP provider.
+1. Auth provider invitation/magic-link redirect settings. The app uses Supabase Auth `inviteUserByEmail()` and `signInWithOtp()` and does not configure an external SMTP provider.
 2. Dashboard project settings, API settings, network restrictions.
 3. Deployment of the four Edge Functions in `functions/`.
 4. DNS, Cloudflare, GitHub or any hosting/deploy action.

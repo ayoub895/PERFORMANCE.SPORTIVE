@@ -33,7 +33,7 @@ live RLS test, SQL execution, or remote configuration review was performed.
 - Notebook owner-only policies and no audit write policy.
 - SECURITY DEFINER functions pin `search_path = ''`.
 - Four-role catalog and manager normalization only.
-- Hashed invitations, email confirmation, pending-only acceptance, supervisor approval, TTL.
+- Hashed invitations, Auth-link session validation, immediate membership activation on acceptance, seven-day TTL.
 - Hooper/BMI/status/BARÈME/rehab constraints.
 - Append-only audit, retention archives, exact deletion confirmation.
 - Exactly seven private Storage policies with no program DELETE.

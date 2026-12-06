@@ -25,7 +25,7 @@ Never place `SUPABASE_SERVICE_ROLE_KEY` or `sb_secret_*` in frontend variables, 
 
 ## 3. Auth and invitations
 
-- Enable email sign-in and the required email confirmation policy in Supabase Auth.
+- Enable email sign-in and configure the invitation/magic-link redirect to the application. Invitation acceptance validates the Auth-link session and matching email; it does not wait for email-confirmation status or Platform Owner approval.
 - Invitations use Supabase Auth built-in `inviteUserByEmail()` for new accounts. Existing Auth users receive a passwordless link with `shouldCreateUser: false`; no duplicate Auth user is created.
 - Failed invitation create/resend delivery cancels the new/rotated token. No external SMTP provider (Resend/Brevo/etc.) is configured.
 - Acceptance creates a `pending` membership; only the fixed Platform Owner approves/rejects it.

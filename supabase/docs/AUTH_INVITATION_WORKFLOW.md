@@ -1,102 +1,46 @@
 # Auth and invitation workflow
 
-> **HISTORICAL / NOT VERIFIED FOR THE NEW TARGET:** This document records the previous hosted project's state (inspected 2026-12-01) and was retargeted to `sfgoqejvbyrbboxluult` for reference only. The new project's live schema, data counts, RLS/RPC, owner session and migration ledger were **not verified**. Migration `0035` is local/additive and **not applied** to the new project. Do not use this document as a current production status.
-
-Historical hosted-project update (2026-11-25, previous project): Platform Owner migrations 0013–0016 were applied; `invitation-email` was recorded as deployed v5. These statements were not re-verified on the new target `sfgoqejvbyrbboxluult`. Real Auth email delivery and browser end-to-end login were not exercised.
-
 ## 1. Roles and authority
 
 | Inviter | May invite |
 |---|---|
-| Platform Owner (`ayoubmalleh772@gmail.com`) | director, admin, coach — into an institution within the owner access scope |
+| Platform Owner (`ayoubmalleh772@gmail.com`) | director, admin, coach — into a visible institution |
 | director | admin, coach — into their own institution |
 | admin | coach — into their own institution |
 | coach | nobody |
-| pending / rejected | nobody |
 
-Platform Owner cannot invite another Platform Owner. No Platform Owner role is assignable; the legacy enum value is internal compatibility only.
+The only platform role is `platform_owner`; institution roles are `director`, `admin`, and `coach`. No invitation can create a Platform Owner.
 
-## 2. Issue
+## 2. Sending an invitation
 
-`app.create_invitation(email, name, role, institution_id)`:
+`app.create_invitation(email, name, role, institution_id)` checks the inviter's institution-scoped authority, validates the recipient, rejects duplicate active/pending memberships and duplicate live invitations, stores only a SHA-256 token hash, and sets a seven-day expiry. The raw token is returned once to the secured `invitation-email` Edge Function. Supabase Auth sends the invitation or magic link through its built-in delivery. No external SMTP provider is used.
 
-1. Checks `app_private.can_invite_role(...)`.
-2. Validates lowercased email, nonblank name and duplicate-account rules.
-3. Rejects another live invitation for the same email/institution.
-4. Generates 32 random bytes with `pgcrypto` and encodes them as a hex token.
-5. Stores only `encode(digest(token,'sha256'),'hex')` in `invitations.token_hash`.
-6. Sets a 7-day expiry and writes an append-only `created` event.
-7. Returns the raw token **once** to the caller.
+## 3. Accepting an invitation
 
-The raw token is never stored in SQL, audit, application logs, or the prepared
-frontend repository. The stored hash is also excluded from client table SELECT
-at column level; the prepared invitation listing uses an explicit column list.
-Actual delivery is implemented locally in the secured `invitation-email` Edge
-Function: after the RPC returns the raw token once, the function calls
-`auth.admin.inviteUserByEmail()` so Supabase Auth sends the message via the
-Supabase Auth invitation mechanism. No external SMTP provider is configured or added. Delivery is subject to the current Supabase Auth email settings and limits. The function is recorded as deployed in the hosted project's sync record, but this audit did not re-verify it; if delivery fails, the fresh invitation is cancelled server-side rather than reported as sent. See `EDGE_FUNCTIONS.md`.
+1. The recipient opens the invitation link from their email. Supabase Auth establishes a session and redirects to the app with `?invite=<token>`.
+2. The recipient enters the invited email and chooses a password in the app.
+3. The app verifies that the current Auth session email matches the invited email, then calls `auth.updateUser({ password })`.
+4. The app calls `app.accept_invitation(token)` once.
+5. The RPC validates the session, email, token, expiry and single-use state; creates or validates the profile; and creates or reactivates the institution membership with status `active` in the same transaction.
+6. The recipient enters the application immediately and can later sign out and return with the chosen password.
 
-## 3. Redeem
+Invitation acceptance does **not** call `signUp()` because the Edge Function already creates/invites new Auth users and sends a magic link to existing Auth users. This prevents the duplicate-account `User already registered` failure. Acceptance does not require `email_confirmed_at` and does not wait for Platform Owner approval. It still requires the Auth link session and an exact email match; no password is sent by email.
 
-`app.accept_invitation(token)`:
+## 4. Resend, cancel and expiry
 
-1. Requires an authenticated Supabase Auth user.
-2. Hashes the supplied token and resolves only a live, unexpired `sent` invitation.
-3. Verifies the Auth user's confirmed email exactly matches the invitation email.
-4. Rejects an identity whose email is already attached to another account.
-5. Creates or validates the profile using the invitation role.
-6. Creates/refreshs an institution membership with status `pending` and records
-   `email_verified_at` from Supabase Auth.
-7. Marks the invitation `accepted` and appends an `accepted` event.
+- Resending rotates the token, invalidates the previous token and resets the seven-day expiry.
+- Cancelling invalidates the token.
+- Expired, cancelled, accepted or reused tokens cannot be redeemed.
+- Existing legacy pending memberships remain distinguishable from newly accepted invitations; a newly accepted invitation is never placed in the pending-approval queue.
 
-Client-side redemption (mirroring the inspected TADRIB invite flow): invitation
-and confirmation links redirect to the application root with `?invite=<token>`;
-sign-up passes email, the recipient-chosen password and the token
-(`signUp` with `invitation_token` user metadata and the same redirect). With an
-immediate session the client calls `accept_invitation`; without one it returns
-`needsEmailConfirmation`, and after the confirmation link restores the session
-`acceptExistingSessionInvitation(token, password)` finishes acceptance. In both
-session branches the recipient sets their own password via
-`auth.updateUser({ password })` **before** redemption. An already-registered
-email is never accepted by signing in with an unknown old password: the
-recipient opens the email-verified invitation/magic link first, then sets a
-password. No password is ever sent or generated by email.
+## 5. Security boundaries
 
-Acceptance **never** activates a membership. This closes the legacy gap where a
-pending or rejected account could authenticate and rely only on UI checks.
+- The raw invitation token is never stored in the database.
+- The browser never receives the service-role key.
+- The invitation RPC requires an authenticated session and exact email match.
+- Institutional access remains governed by the institution membership and RLS policies.
+- The Platform Owner's platform-wide visibility does not grant automatic institutional write access.
 
-## 4. Platform Owner approval
+## 6. Deployment note
 
-- `app.approve_membership(membership_id)` requires role `Platform Owner`,
-  `platform.users.write`, a `pending` row, and verified email identity.
-- `app.reject_membership(membership_id, reason)` requires the same authority and
-  a nonblank reason.
-- Only a Platform Owner may appear as approver/rejecter; the trigger
-  `trg_membership_transition` independently enforces this.
-- Approval/rejection writes an append-only invitation event and the normal audit row.
-
-## 5. Resend, cancel, expire
-
-- `app.resend_invitation(id)` rotates the token/hash, resets the 7-day TTL,
-  increments `resend_count`, and appends a `resent` event. Old tokens stop working.
-- `app.cancel_invitation(id, reason)` requires a live invitation, records a
-  `cancelled` event, and replaces the stored hash so the token cannot resolve.
-- `app.expire_invitations()` marks expired `sent` invitations and appends expiry
-  events. A scheduler is **not** deployed; this is an unresolved operational item.
-
-## 6. Fail-closed behavior
-
-| Condition | Outcome |
-|---|---|
-| No authenticated user | RPC rejects |
-| Token invalid, expired, or reused | RPC rejects |
-| Auth email differs from invitation | RPC rejects |
-| Auth email not confirmed | RPC rejects |
-| Membership pending or rejected | `is_active_user()` is false; all scoped RLS/RPCs deny |
-| Platform Owner lacks institution access | Institution data remains invisible |
-| Direct client UPDATE of invitation/membership/profile role | No policy grants it |
-
-## 7. Honest status
-
-No email was sent, no Auth project was contacted, and no token flow was executed.
-These are local SQL definitions only. Live Auth/RLS testing remains required.
+Migration `20261206000000_0038_invitation_acceptance_immediate_activation.sql` is included in this source package. It has **not** been applied to the live Supabase project as part of ZIP editing. Live Auth email delivery, session restoration, RLS and browser end-to-end acceptance must be tested after an authorised deployment.
