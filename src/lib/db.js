@@ -830,8 +830,7 @@ export async function invitationForToken(db, token) {
 
 /**
  * Accept the invitation and complete registration in one atomic operation.
- * The resulting account is pending and official data access stays blocked until
- * the Platform Owner approves it.
+ * Acceptance immediately activates the invited account and its institution membership.
  */
 export async function acceptInvitation(db, token, data = {}) {
   if (!token) return { ok: false, error: 'token' }
@@ -855,9 +854,8 @@ export async function acceptInvitation(db, token, data = {}) {
     role: normalizeRole(invitation.role),
     institutionId: invitation.institutionId,
     institutionAccess: [],
-    membershipStatus: 'pending',
+    membershipStatus: 'active',
     invitationId: invitation.id,
-    emailVerifiedAt: nowISO(),
     salt,
     passwordHash: await hashPassword(data.password || DEMO_PASSWORD, salt),
     createdAt: nowISO()
@@ -877,10 +875,10 @@ export async function acceptInvitation(db, token, data = {}) {
   })
   pushAudit(db, { id: user.id, name: user.name }, {
     institutionId: invitation.institutionId,
-    action: 'membership_pending',
+    action: 'membership_activated',
     entity: 'user',
     entityId: user.id,
-    newValue: { email, role: user.role, membershipStatus: 'pending' }
+    newValue: { email, role: user.role, membershipStatus: 'active' }
   })
   return { ok: true, user, invitation: invitationView(invitation) }
 }
@@ -2877,9 +2875,14 @@ export function addProgram(db, actor, data) {
   if (!institutionId) return { ok: false, error: 'forbidden' }
   const file = validateProgramFile(data)
   if (!file.ok) return file
+  if (data.trainingYearId) {
+    const year = (db.trainingYears || []).find(item => item.id === data.trainingYearId && item.institutionId === institutionId)
+    if (!year || year.archived || year.status !== 'active') return { ok: false, error: 'training_year' }
+  }
   const program = {
     id: uid('prog'),
     institutionId,
+    trainingYearId: data.trainingYearId || null,
     title: String(data.title).trim(),
     description: String(data.description || '').trim(),
     fileName: data.fileName,
@@ -2913,6 +2916,7 @@ export function replaceProgram(db, actor, programId, fileData) {
   const replacement = {
     id: uid('prog'),
     institutionId,
+    trainingYearId: existing.trainingYearId || null,
     title: String(fileData.title || existing.title).trim(),
     description: String(fileData.description ?? existing.description ?? '').trim(),
     fileName: fileData.fileName,
@@ -2986,6 +2990,7 @@ export function permanentlyDeleteProgram(db, actor, programId, options = {}) {
     id: uid('program-archive'),
     programId: program.id,
     institutionId,
+    trainingYearId: program.trainingYearId || null,
     version: program.version || 1,
     programType: program.programType || program.type || null,
     fileName: program.fileName || null,
@@ -3216,7 +3221,7 @@ const YEAR_AUDIT_ENTITIES = new Set([
   'student', 'students', 'student_note', 'student_notes', 'test_result', 'results',
   'result_status_history', 'attendance', 'sessions', 'hooper',
   'measurement', 'measurements', 'rehab_handled', 'test_cancellations',
-  'coach_notebook'
+  'coach_notebook', 'training_program', 'programs'
 ])
 
 /**
@@ -3252,11 +3257,15 @@ function collectYearCleanup(db, yearId) {
   const history = (db.resultStatusHistory || []).filter(item =>
     resultIds.has(item.resultId) || studentIds.has(item.studentId))
   const historyIds = new Set(history.map(item => item.id))
+  const programs = (db.programs || []).filter(item => item.trainingYearId === yearId)
+  const programIds = new Set(programs.map(item => item.id))
+  const programArchives = (db.programHistoryArchives || []).filter(item =>
+    item.trainingYearId === yearId || programIds.has(item.programId))
 
   const auditEntityIds = new Set([
     ...studentIds, ...resultIds, ...attendanceIds, ...sessionIds,
     ...hooperIds, ...measurementIds, ...noteIds, ...rehabIds,
-    ...cancellationIds, ...notebookIds, ...historyIds
+    ...cancellationIds, ...notebookIds, ...historyIds, ...programIds
   ])
   const auditEntries = (db.audit || []).filter(entry => {
     if (entry.entity === 'training_year' && entry.entityId === yearId) return false
@@ -3277,6 +3286,8 @@ function collectYearCleanup(db, yearId) {
     rehabHandled: rehab.length,
     testCancellations: cancellations.length,
     coachNotebook: notebook.length,
+    programs: programs.length,
+    programArchives: programArchives.length,
     auditEntries: auditEntries.length
   }
 
@@ -3293,6 +3304,9 @@ function collectYearCleanup(db, yearId) {
     db.testCancellations = withoutIds(db.testCancellations, cancellationIds)
     db.coachNotebook = withoutIds(db.coachNotebook, notebookIds)
     db.resultStatusHistory = withoutIds(db.resultStatusHistory, historyIds)
+    db.programs = withoutIds(db.programs, programIds)
+    const archiveIds = new Set(programArchives.map(item => item.id))
+    db.programHistoryArchives = withoutIds(db.programHistoryArchives, archiveIds)
     db.audit = withoutIds(db.audit, auditIds)
   }
 

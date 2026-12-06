@@ -207,9 +207,9 @@ const TABLES = [
   {
     domain: 'programs', table: 'programs', writable: true, deletable: false,
     columns: ['id', 'institution_id', 'title', 'description', 'file_name', 'mime_type', 'size_bytes', 'storage_path',
-      'version', 'archived', 'supersedes_id', 'uploaded_by', 'uploaded_by_name', 'uploaded_at', 'archived_at', 'updated_at'],
-    from: { size_bytes: 'size', storage_path: 'storagePath', supersedes_id: 'replacesId' },
-    to: { size: 'size_bytes', storagePath: 'storage_path', replacesId: 'supersedes_id' }
+      'version', 'archived', 'supersedes_id', 'uploaded_by', 'uploaded_by_name', 'uploaded_at', 'archived_at', 'updated_at', 'training_year_id'],
+    from: { size_bytes: 'size', storage_path: 'storagePath', supersedes_id: 'replacesId', training_year_id: 'trainingYearId' },
+    to: { size: 'size_bytes', storagePath: 'storage_path', replacesId: 'supersedes_id', trainingYearId: 'training_year_id' }
   },
   {
     domain: 'coachNotebook', table: 'coach_notebook', writable: true, deletable: true,

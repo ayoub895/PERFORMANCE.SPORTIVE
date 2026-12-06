@@ -1,18 +1,14 @@
 import React, { useState } from 'react'
 import {
   Building2,
-  Mail,
-  ShieldCheck,
-  UserCheck,
-  Users
+  Mail
 } from 'lucide-react'
 import {
   useApp
 } from '../context/AppContext.jsx'
 import {
   institutionName,
-  invitationsForActor,
-  pendingMembersForActor
+  invitationsForActor
 } from '../lib/db.js'
 import {
   Badge,
@@ -35,7 +31,6 @@ const STATUS_TONE = {
 export default function PlatformInvitationsPage() {
   const { db, user, lang, t, toast, manageInvitation } = useApp()
   const invitations = invitationsForActor(db, user)
-  const pendingMembers = pendingMembersForActor(db, user)
   const [resendToken, setResendToken] = useState('')
   const [resendEmailSent, setResendEmailSent] = useState(false)
 
@@ -78,44 +73,6 @@ export default function PlatformInvitationsPage() {
         subtitle={t('invitations.subtitle')}
       />
 
-      <Card title={t('invitations.pendingMembers')} subtitle={t('invitations.pendingMembersHelp')}>
-        {pendingMembers.length === 0 ? <Empty text={t('common.noData')} icon={Users} /> : (
-          <div className="table-wrap">
-            <table className="data-table compact">
-              <thead>
-                <tr>
-                  <th>{t('common.name')}</th>
-                  <th>{t('common.email')}</th>
-                  <th>{t('common.role')}</th>
-                  <th>{t('invitations.institution')}</th>
-                  <th>{t('common.status')}</th>
-                  <th>{t('common.actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pendingMembers.map(member => {
-                  const inst = (db.institutions || []).find(item => item.id === member.institutionId)
-                  return (
-                    <tr key={member.id}>
-                      <td>{member.name}</td>
-                      <td><small dir="auto">{member.email}</small></td>
-                      <td>{t(`role.${member.role}`)}</td>
-                      <td>{inst ? institutionName(inst, lang) : '—'}</td>
-                      <td><Badge tone={STATUS_TONE[member.membershipStatus] || 'warning'}>{t(`invitations.${member.membershipStatus || 'pending'}`)}</Badge></td>
-                      <td>
-                        <div className="row-actions">
-                          <Button size="sm" onClick={() => handleInvitation('approve', member)} icon={UserCheck}>{t('invitations.approve')}</Button>
-                          <Button size="sm" variant="danger" onClick={() => handleInvitation('reject', member)}>{t('invitations.reject')}</Button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
 
       <Card title={t('invitations.list')} subtitle={t('invitations.platformListHelp')}>
         {invitations.length === 0 ? <Empty text={t('common.noData')} icon={Mail} /> : (

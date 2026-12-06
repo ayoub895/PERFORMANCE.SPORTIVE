@@ -73,11 +73,12 @@ function errorKey(error) {
   if (error === 'type') return 'programs.invalidType'
   if (error === 'forbidden') return 'errors.forbidden'
   if (error === 'confirmation') return 'programs.confirmMismatch'
+  if (error === 'training_year') return 'programs.yearUnavailable'
   return 'errors.generic'
 }
 
 export default function ProgramsPage() {
-  const { db, institutionId, institution, lang, t, mutate, toast, canDo, user } = useApp()
+  const { db, institutionId, institution, selectedYearId, lang, t, mutate, toast, canDo, user } = useApp()
   const canManage = canDo('programs.write')
   const canPermanentlyDelete = canManage && ['director', 'admin'].includes(normalizeRole(user?.role))
   const [open, setOpen] = useState(false)
@@ -99,7 +100,7 @@ export default function ProgramsPage() {
 
   const programs = useMemo(
     () => (db.programs || [])
-      .filter(p => p.institutionId === institutionId)
+      .filter(p => p.institutionId === institutionId && (!p.trainingYearId || p.trainingYearId === selectedYearId))
       .sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt))),
     [db, institutionId]
   )
@@ -122,6 +123,7 @@ export default function ProgramsPage() {
       const result = await mutate((draft, actor) => addProgram(draft, actor, {
         title,
         description,
+        trainingYearId: selectedYearId || null,
         fileName: file.name,
         mimeType: mimeFor(file),
         size: file.size,

@@ -72,7 +72,7 @@ export default function LoginPage() {
     setBusy(false)
     if (!result.ok) {
       setError(
-        result.error === 'email_confirmation_required' ? t('auth.emailConfirmationRequired')
+        result.error === 'invitation_session_required' ? t('auth.invitationSessionRequired')
           : result.error === 'expired' ? t('auth.invitationExpired')
             : t('auth.invitationInvalid')
       )

@@ -103,6 +103,18 @@ export function createRepositories(client) {
         p_year_id: yearId
       }))
     },
+    async yearProgramStoragePaths(yearId) {
+      return unwrap(await client.schema('app').rpc('year_program_storage_paths', {
+        p_year_id: yearId
+      })) || []
+    },
+    async removeProgramStorageFiles(paths) {
+      const safePaths = Array.isArray(paths) ? paths.filter(path => typeof path === 'string' && path.trim()) : []
+      if (!safePaths.length) return []
+      const { data, error } = await client.storage.from('training-programs').remove(safePaths)
+      if (error) throw error
+      return data || []
+    },
     async archiveTrainingYear(yearId, reason = '') {
       return unwrap(await client.schema('app').rpc('archive_training_year', {
         p_year_id: yearId, p_reason: reason || ''

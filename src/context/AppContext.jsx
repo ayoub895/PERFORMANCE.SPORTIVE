@@ -46,7 +46,7 @@ import {
   onAuthStateChange,
   signInWithPassword,
   signOut as supabaseSignOut,
-  signUpAndAcceptInvitation
+  acceptInvitationWithSession
 } from '../lib/supabase/authService.js'
 import {
   resendInvitationEmail,
@@ -172,8 +172,8 @@ let snapshot = null
 
 if (inviteParam) {
   // Do not redeem silently at boot. The recipient first sets their own
-  // password on the invitation form (email-verified session branch in
-  // authService) and only then is accept_invitation called. Keep the UI
+  // password on the invitation form after the Auth invitation/magic link
+  // establishes the session; only then is accept_invitation called. Keep the UI
   // signed-out here so LoginPage, with the token prefilled from the URL,
   // stays visible; the token stays in the URL until the form succeeds.
   snapshot = null
@@ -313,16 +313,16 @@ if (snapshot) {
     return { ok: true, user: found }
   }, [db, navigate])
 
-  /** Accept a secure invitation token and enter pending membership. */
+  /** Accept a secure invitation token and activate membership immediately. */
   const acceptInvitation = useCallback(async (token, password, email) => {
     if (isProductionConfigurationError()) return { ok: false, error: 'supabase_configuration_required' }
     if (!token) return { ok: false, error: 'token' }
     if (isSupabaseMode()) {
       try {
         const result = email
-          ? await signUpAndAcceptInvitation(email, password, token)
+          ? await acceptInvitationWithSession(email, password, token)
           : await acceptExistingSessionInvitation(token, password)
-        if (result?.needsEmailConfirmation) return { ok: false, error: 'email_confirmation_required' }
+        if (result?.needsInvitationSession) return { ok: false, error: 'invitation_session_required' }
         try {
           const cleanUrl = new URL(window.location.href)
           if (cleanUrl.searchParams.has('invite')) {
@@ -357,7 +357,7 @@ if (snapshot) {
     setUser(result.user)
     setInstitutionOverride(null)
     setSelectedYearId(null)
-    navigate('awaiting-approval')
+    navigate(result.user?.membershipStatus === 'active' ? 'dashboard' : 'awaiting-approval')
     return result
   }, [db, navigate])
 
@@ -555,12 +555,26 @@ if (snapshot) {
           return { ok: true, counts: counts || {} }
         }
         let result = null
-        if (action === 'archive') {
-          result = await repos.archiveTrainingYear(yearId, options.reason || '')
+        if (action === 'archive' || action === 'permanentlyDelete') {
+          const targetYear = (db?.trainingYears || []).find(item => item.id === yearId)
+          if (!targetYear) return { ok: false, error: 'notfound' }
+          if (targetYear.status === 'active') return { ok: false, error: 'active_year' }
+          if (action === 'permanentlyDelete' && (!targetYear.archived || !targetYear.deletionPending)) {
+            return { ok: false, error: 'deletion_not_requested' }
+          }
+          // Remove year-linked private documents through the Storage API before
+          // the database cleanup deletes their metadata. General institution
+          // programs (training_year_id IS NULL) are deliberately preserved.
+          await repos.yearCleanupCounts(yearId)
+          const paths = await repos.yearProgramStoragePaths(yearId)
+          await repos.removeProgramStorageFiles(paths)
+          if (action === 'archive') {
+            result = await repos.archiveTrainingYear(yearId, options.reason || '')
+          } else {
+            result = await repos.permanentlyDeleteYear(yearId, options.confirmation, options.reason || '')
+          }
         } else if (action === 'requestDeletion') {
           result = await repos.requestYearDeletion(yearId)
-        } else if (action === 'permanentlyDelete') {
-          result = await repos.permanentlyDeleteYear(yearId, options.confirmation, options.reason || '')
         } else {
           return { ok: false, error: 'unsupported_action' }
         }

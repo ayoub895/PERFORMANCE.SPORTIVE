@@ -19,7 +19,6 @@ import {
   canInviteRole,
   institutionName,
   invitationsForActor,
-  pendingMembersForActor,
   resetDemoData,
   sectionName,
   setInstitutionLogo,
@@ -146,12 +145,10 @@ export default function SettingsPage() {
   const users = usersForInstitution(db, institutionId)
   const platformOwners = (db.users || []).filter(item => item.role === 'platform_owner')
   const invitations = invitationsForActor(db, user)
-  const pendingMembers = pendingMembersForActor(db, user)
   const invitableRoles = ['director', 'admin', 'coach'].filter(role => canInviteRole(user, role, inviteForm.institutionId || institutionId))
   const canInvite = invitableRoles.length > 0
   const canWriteLogo = Boolean(institutionId) && (canDo('institutions.write') || canDo('platform.institutions.write'))
   const canManageAccess = user.role === 'platform_owner' && canDo('platform.users.write') && !supabaseClient
-  const canReviewMembers = user.role === 'platform_owner' && canDo('platform.users.write')
   const backend = backendStatus || {}
   const isRemote = Boolean(supabaseClient)
   const statusLabelKey = backend.labelKey
@@ -721,23 +718,7 @@ export default function SettingsPage() {
           </div>
         ) : null}
 
-        {canReviewMembers ? (
-          <div className="stack-list">
-            <h3>{t('invitations.pendingMembers')}</h3>
-            {pendingMembers.length === 0 ? <Empty text={t('common.noData')} icon={Users} /> : pendingMembers.map(member => (
-              <div key={member.id} className="list-row">
-                <div className="row-main">
-                  <strong>{member.name}</strong>
-                  <small>{member.email} · {t(`role.${member.role}`)}</small>
-                </div>
-                <div className="row-actions">
-                  <Button size="sm" onClick={() => invitationAction('approve', member)}>{t('invitations.approve')}</Button>
-                  <Button size="sm" variant="danger" onClick={() => invitationAction('reject', member)}>{t('invitations.reject')}</Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
+
       </Card>
 
       <Card title="Changer le mot de passe">
