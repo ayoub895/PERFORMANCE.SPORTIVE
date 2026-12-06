@@ -66,6 +66,7 @@ const REQUIRED = [
   'src/lib/office.js',
   'src/lib/supabase/invitationService.js',
   'src/lib/supabase/accountService.js',
+  'src/lib/supabase/authCallback.js',
   'src/lib/supabase/authService.js',
   'src/lib/supabase/repositories.js',
   'src/lib/supabaseClient.js',
@@ -75,6 +76,7 @@ const REQUIRED = [
   'supabase/migrations/0016_platform_owner_account_lifecycle.sql',
   'supabase/migrations/20261206000000_0038_invitation_acceptance_immediate_activation.sql',
   'supabase/migrations/20261206010000_0039_year_scoped_program_cleanup.sql',
+  'supabase/migrations/20261206020000_0040_invitation_acceptance_idempotent.sql',
   'supabase/MASTER_SETUP.sql',
   'supabase/config.toml',
   'supabase/functions/_shared/server.ts',
@@ -91,6 +93,7 @@ const REQUIRED = [
   'dist/robots.txt',
   'tests/db.test.js',
   'tests/roles-and-invitations.test.js',
+  'tests/invitation-session.test.js',
   'supabase/docs/AUTH_INVITATION_WORKFLOW.md',
   'BUILD_REQUIRED_BEFORE_DEPLOYMENT.md',
   'reports/FINAL_DELIVERY_REPORT_2026-12-06.md'

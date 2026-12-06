@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Activity,
   Languages,
@@ -34,8 +34,31 @@ function invitationTokenFromUrl() {
   }
 }
 
+function invitationErrorMessageKey(code) {
+  const value = String(code || '')
+  if (['invitation_link_expired', 'invitation_expired', 'invitation_expired_or_used', 'expired'].includes(value)) {
+    return 'auth.invitationExpired'
+  }
+  if (value === 'invitation_email_mismatch') return 'auth.invitationEmailMismatch'
+  if (value === 'invitation_email_conflict') return 'auth.invitationEmailConflict'
+  if (['invitation_session_required', 'invitation_session_expired'].includes(value)) {
+    return 'auth.invitationSessionRequired'
+  }
+  if (value === 'invitation_password_weak') return 'auth.invitationPasswordWeak'
+  if (value === 'invitation_network') return 'auth.invitationNetwork'
+  if (value === 'invitation_accepted_reload_failed') return 'auth.invitationAcceptedReloadFailed'
+  if (value === 'invitation_already_active') return 'auth.invitationAlreadyActive'
+  if (['invitation_accept_failed', 'invitation_verification_failed'].includes(value)) {
+    return 'auth.invitationAcceptFailed'
+  }
+  return 'auth.invitationInvalid'
+}
+
 export default function LoginPage() {
-  const { db, login, acceptInvitation, t, lang, setLang, supabaseClient } = useApp()
+  const {
+    db, login, acceptInvitation, t, lang, setLang, supabaseClient,
+    invitationEmail, invitationError
+  } = useApp()
   const isRemote = Boolean(supabaseClient)
   const productionConfigError = isProductionConfigurationError()
   const [email, setEmail] = useState(isRemote || productionConfigError ? '' : 'director@demo.tn')
@@ -44,8 +67,13 @@ export default function LoginPage() {
   const [inviteEmail, setInviteEmail] = useState('')
   const [invitePassword, setInvitePassword] = useState('')
   const [error, setError] = useState('')
+  const [inviteError, setInviteError] = useState('')
   const [inviteResult, setInviteResult] = useState('')
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (invitationEmail) setInviteEmail(current => current || invitationEmail)
+  }, [invitationEmail])
 
   const submit = async event => {
     event.preventDefault()
@@ -63,7 +91,7 @@ export default function LoginPage() {
 
   const submitInvitation = async event => {
     event.preventDefault()
-    setError('')
+    setInviteError('')
     setInviteResult('')
     setBusy(true)
     const result = isRemote
@@ -71,11 +99,7 @@ export default function LoginPage() {
       : await acceptInvitation(token.trim(), invitePassword || DEMO_PASSWORD)
     setBusy(false)
     if (!result.ok) {
-      setError(
-        result.error === 'invitation_session_required' ? t('auth.invitationSessionRequired')
-          : result.error === 'expired' ? t('auth.invitationExpired')
-            : t('auth.invitationInvalid')
-      )
+      setInviteError(invitationErrorMessageKey(result.error))
       return
     }
     setInviteResult(t('auth.invitationAccepted'))
@@ -135,6 +159,11 @@ export default function LoginPage() {
         <div className="invitation-box">
           <h3><MailCheck size={16} /> {t('auth.invitation')}</h3>
           <p className="muted small">{t(isRemote ? 'auth.invitationHelpRemote' : 'auth.invitationHelp')}</p>
+          {inviteError || invitationError ? (
+            <div className="form-error" role="alert">
+              {t(invitationErrorMessageKey(inviteError || invitationError))}
+            </div>
+          ) : null}
           <form onSubmit={submitInvitation} className="form-stack">
             <Field label={t('auth.invitationToken')} required>
               <Input value={token} onChange={e => setToken(e.target.value)} dir="ltr" required />
@@ -149,8 +178,15 @@ export default function LoginPage() {
                 />
               </Field>
             ) : null}
-            <Field label={t(isRemote ? 'auth.invitationPassword' : 'common.password')}>
-              <Input type="password" value={invitePassword} onChange={e => setInvitePassword(e.target.value)} autoComplete="new-password" required={isRemote} />
+            <Field label={t(isRemote ? 'auth.invitationPassword' : 'common.password')} required={isRemote}>
+              <Input
+                type="password"
+                value={invitePassword}
+                onChange={e => setInvitePassword(e.target.value)}
+                autoComplete="new-password"
+                minLength={isRemote ? 6 : undefined}
+                required={isRemote}
+              />
             </Field>
             <Button type="submit" variant="secondary" disabled={busy}>{t('auth.acceptInvitation')}</Button>
           </form>

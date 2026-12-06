@@ -62,10 +62,12 @@ check('Supabase: RPC calls are schema-scoped', !/\.rpc\(\s*['"]app\./.test(walk(
 // Agreed roles and invitation lifecycle
 check('roles: exactly four active roles', JSON.stringify(ROLE_KEYS) === JSON.stringify(['platform_owner', 'director', 'admin', 'coach']))
 const auth = read('src/lib/supabase/authService.js')
-const invitationSql = read('supabase/migrations/20261206000000_0038_invitation_acceptance_immediate_activation.sql')
+const invitationSql = read('supabase/migrations/20261206020000_0040_invitation_acceptance_idempotent.sql')
 const context = read('src/context/AppContext.jsx')
 check('invitations: no duplicate signup during acceptance', !auth.includes('auth.signUp') && auth.includes('needsInvitationSession'))
 check('invitations: Auth link session and recipient password precede one-time redemption', auth.includes('auth.getSession()') && auth.includes('auth.updateUser({ password })') && auth.includes("rpc('accept_invitation'"))
+check('invitations: only the implicit invite callback leaves PKCE', client.includes('resolveAuthFlow') && client.includes('flowType: authFlow') && read('src/lib/supabase/authCallback.js').includes("callback.kind === 'implicit'"))
+check('invitations: a retry after a committed acceptance returns the same institution', invitationSql.includes("if v_inv.status = 'accepted'") && invitationSql.includes('return v_inv.institution_id') && invitationSql.includes('for update'))
 check('invitations: database activates membership immediately without email-confirmation prerequisite', invitationSql.includes("'active'") && invitationSql.includes("set_config('app.invitation_acceptance', 'on', true)") && invitationSql.includes('validate_membership_transition') && !/email_confirmed_at\s+is\s+null/i.test(invitationSql) && !/status\s*=\s*'pending'/i.test(invitationSql))
 check('invitations: accepted local memberships are active and route to the dashboard', read('src/lib/db.js').includes("membershipStatus: 'active'") && context.includes("navigate(result.user?.membershipStatus === 'active' ? 'dashboard' : 'awaiting-approval')"))
 check('invitations: no old email-confirmation error is shown to invitees', !read('src/pages/LoginPage.jsx').includes('email_confirmation_required') && read('src/lib/i18n.js').includes('auth.invitationSessionRequired'))
