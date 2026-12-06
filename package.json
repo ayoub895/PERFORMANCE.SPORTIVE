@@ -14,7 +14,8 @@
     "build:zip": "node scripts/build-final-zip.mjs",
     "verify:zip": "node scripts/verify-final-zip.mjs",
     "build:release": "npm run build && npm run build:zip && npm run verify:zip",
-    "verify:release": "npm run verify:static && npm run test:supabase && node scripts/verify-release-assets.mjs"
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "verify:release": "npm run verify:static && npm run test:supabase && node scripts/verify-release-assets.mjs && node scripts/verify-dist.mjs"
   },
   "dependencies": {
     "@expo-google-fonts/cairo": "^0.4.2",
