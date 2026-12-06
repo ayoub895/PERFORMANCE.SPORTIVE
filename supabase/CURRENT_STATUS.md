@@ -12,21 +12,23 @@ This file describes the source package only. No Supabase connection, SQL executi
 ## Source changes in this package
 
 - Migration `0038_invitation_acceptance_immediate_activation` aligns the invitation RPC with immediate membership activation. The client relies on the Auth invitation/magic-link session, sets the recipient-chosen password, and does not call `signUp()` again for an Auth user already created by the invitation flow.
+- Migration `0040_invitation_acceptance_idempotent` makes acceptance safe to retry after a lost response: the same authenticated recipient receives the same institution instead of an "already used" failure, and no duplicate Profile, Membership or invitation event is created.
+- Invitation e-mails from Supabase Auth are implicit-flow links. The browser keeps PKCE for the rest of the application and switches to implicit only on the invitation callback; `token_hash` + `type` template links are also supported.
 - Migration `0039_year_scoped_program_cleanup` adds optional `programs.training_year_id`, tracks that relationship in program deletion metadata, exposes authorised Storage paths for year cleanup, and removes year-linked program metadata/audit copies when the year is archived or permanently deleted.
 - Programs uploaded while a training year is selected are linked to that year. Institution-wide programs (`training_year_id IS NULL`) remain separate and are preserved during year cleanup.
 - `supabase/MASTER_SETUP.sql` was regenerated from the numbered migration files. It is for a new empty Supabase project only; do not run it against the existing project.
 
 ## Local verification performed
 
-- `npm run verify:static`: 31/31 passed.
-- `node supabase/tests/run-static-checks.mjs`: 328/328 passed.
-- Focused invitation, role, RPC, UI and year-cleanup regression suites: 58/58 passed.
-- Full `npm test`: 180 passed, 6 failed because the environment could not complete dependency installation; the missing modules were `jszip` and `@supabase/supabase-js`.
-- `npm run build` was not completed. The bundled `dist/` remains inherited from the uploaded 5 December ZIP. `verify-release-assets` reports that the production bundle does not yet contain the repaired invitation flow (9/10 checks passed).
+- `npm test`: 244/244 passed, including the new invitation callback and retry tests.
+- `npm run verify:static`: 33/33 passed.
+- `npm run test:supabase`: 331/331 passed.
+- `npm run build`: completed. `dist/` contains 65 files (7,107,154 bytes) and all `index.html` asset references resolve.
+- No live Supabase, Auth e-mail or browser end-to-end invitation test was possible in this environment.
 
 ## Live verification not performed
 
-Real Auth invitation delivery, PKCE session restoration in a browser, live `app.accept_invitation`, live RLS, Storage deletion, migration application, and production deployment were not exercised. Migrations 0038 and 0039 are included locally but were not applied to Supabase.
+Real Auth invitation delivery, browser session restoration from a real e-mail link, live `app.accept_invitation`, live RLS, Storage deletion, migration application, and production deployment were not exercised. Migrations 0038, 0039 and 0040 are included locally but were not applied to Supabase. Automated tests do not replace the real end-to-end invitation test described in `supabase/docs/AUTH_INVITATION_WORKFLOW.md`.
 
 ## Remaining source inputs / limitations
 
@@ -36,4 +38,4 @@ Real Auth invitation delivery, PKCE session restoration in a browser, live `app.
 
 ## Next required local build
 
-After dependencies are available, run `npm ci`, `npm run build`, and `npm run verify:release` before deploying. Do not deploy the inherited `dist/` folder from this package as-is.
+The current `dist/` was rebuilt from this source. Before deploying, apply migrations 0038, 0039 and 0040 with an authorised Supabase account, confirm the Auth redirect allowlist and e-mail template, then run the real invitation test. Do not deploy without that verification.

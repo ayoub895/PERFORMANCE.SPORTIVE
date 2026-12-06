@@ -412,11 +412,11 @@ check('rpc: no app.<name> is passed as the function name',
   !/\.rpc\s*\(\s*['"]app\./.test(rpcText))
 check('rpc: every app function call selects the app schema', (() => {
   const calls = [...rpcText.matchAll(/\.rpc\s*\(\s*['"]([^'"]+)['"]/g)]
-  return calls.length === 29 && calls.every(call => {
+  return calls.length === 28 && calls.every(call => {
     const prefix = rpcText.slice(Math.max(0, call.index - 100), call.index)
     return /\.schema\(\s*['"]app['"]\s*\)\s*$/.test(prefix)
   })
-})(), 'expected 29 schema-scoped RPC call sites including year-scoped program cleanup')
+})(), 'expected 28 schema-scoped RPC call sites including year-scoped program cleanup')
 check('rpc: .from() table access stays on the default public schema',
   !/\.schema\(\s*['"]app['"]\s*\)\s*\.from\s*\(/.test(rpcText) &&
   !/db\s*:\s*\{[^}]*schema\s*:/.test(rpcText))
@@ -605,7 +605,7 @@ check('hosted patch: initplan follow-up keeps auth.uid behind SELECT',
   /coach_id = \(select auth\.uid\(\)\)/.test(read('supabase/patches/0014_sessions_rls_initplan_fix.sql')))
 
 check('invitation acceptance: membership trigger permits only validated recipient RPC activation', (() => {
-  const migration = read('supabase/migrations/20261206000000_0038_invitation_acceptance_immediate_activation.sql')
+  const migration = read('supabase/migrations/20261206020000_0040_invitation_acceptance_idempotent.sql')
   return migration.includes("set_config('app.invitation_acceptance', 'on', true)") &&
     migration.includes('auth.uid() = new.user_id') &&
     migration.includes("'platform_owner'::public.app_role") &&
